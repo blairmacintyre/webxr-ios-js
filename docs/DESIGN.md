@@ -9,7 +9,7 @@ This branch rebuilds the JavaScript side of WebXR for **WebXR Browser** (the 202
 - Small and standalone: no dependency on `immersive-web/webxr-polyfill`. TypeScript, built with esbuild into one script.
 - A versioned native↔JS protocol (v2), so the app and this layer can change independently.
 
-Non-goals: running in other browsers, VR headsets, and the 2020 non-standard APIs (they map onto standard modules instead; see below).
+Non-goals: running in other browsers, VR headsets, and most of the 2020 non-standard APIs (they map onto standard modules instead; see below). Face tracking, which has no standard module, stays as a custom extension.
 
 ## How it gets into a page
 
@@ -104,7 +104,7 @@ Permissions: `requestSession` triggers the app's prompt. Features are granted pe
 | image tracking (Chrome's draft) | image anchors | later |
 | mesh detection (LiDAR) | none | later |
 | world map save/load | `getWorldMap` / `setWorldMap` | later, as a vendor extension if kept |
-| face tracking | `XRFaceMesh` | dropped unless asked for |
+| face tracking (front camera) | `XRFaceMesh` | later, as a custom extension: optional feature `webxr-ios-face-tracking`, faces on `XRFrame.trackedFaces` with pose, mesh and blend shapes |
 
 ## Testing
 
