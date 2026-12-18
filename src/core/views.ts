@@ -1,4 +1,5 @@
 import type { Mat4 } from '../math/mat4';
+import type { XRCamera } from '../modules/camera';
 import type { XRRigidTransform } from './XRRigidTransform';
 import type { XRSession } from './XRSession';
 
@@ -20,15 +21,17 @@ export class XRView {
   readonly projectionMatrix: Float32Array;
   readonly transform: XRRigidTransform;
   readonly recommendedViewportScale: number | null = null;
+  readonly camera: XRCamera | null;
   /** @internal */
   readonly session: XRSession;
 
   /** @internal */
-  constructor(eye: XREye, projection: Mat4, transform: XRRigidTransform, session: XRSession) {
+  constructor(eye: XREye, projection: Mat4, transform: XRRigidTransform, session: XRSession, camera: XRCamera | null = null) {
     this.eye = eye;
     this.projectionMatrix = Float32Array.from(projection);
     this.transform = transform;
     this.session = session;
+    this.camera = camera;
   }
 
   requestViewportScale(_scale: number | null): void {}

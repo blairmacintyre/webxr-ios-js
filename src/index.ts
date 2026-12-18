@@ -16,6 +16,7 @@ import { XRSystem } from './core/XRSystem';
 import { XRInputSource, XRInputSourceArray } from './input/XRInputSource';
 import { XRWebGLLayer } from './layers/XRWebGLLayer';
 import { XRAnchor, XRAnchorSet } from './modules/anchors';
+import { XRCamera, XRWebGLBinding } from './modules/camera';
 import { XRCPUDepthInformation, XRDepthInformation } from './modules/depth';
 import { XRLightEstimate, XRLightProbe } from './modules/lighting';
 import { XRPlane, XRPlaneSet } from './modules/planes';
@@ -62,6 +63,8 @@ const globals = {
   XRLightEstimate,
   XRDepthInformation,
   XRCPUDepthInformation,
+  XRCamera,
+  XRWebGLBinding,
 };
 
 /** Installs `navigator.xr` and the WebXR classes. Returns the system, or null when there is no native bridge. */

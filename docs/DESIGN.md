@@ -84,7 +84,7 @@ Native → JS:
 | `sessionEnded` | `{reason: "user" \| "navigation" \| "error"}` |
 | `resize` | `{width, height}` |
 
-Planes are sent as changes (`planes: {updated: [{id, transform, polygon, orientation, label?}], removed: [id]}`, the polygon as x, z pairs in plane space) so a frame stays small when nothing moves. `light` is ARKit's ambient estimate, `{intensity, temperature}` (lumens, kelvin); the layer turns it into spherical harmonics and a light from above, since world tracking gives no direction. `depth` is `{width, height, data, normDepthBufferFromNormView}`: base64 little-endian millimetres from ARKit's smoothed LiDAR depth, with low-confidence pixels as 0, and only CPU depth is offered. Native keeps speaking v1 for pages that use the 2020 polyfill, chosen by which handler the page posts to.
+Planes are sent as changes (`planes: {updated: [{id, transform, polygon, orientation, label?}], removed: [id]}`, the polygon as x, z pairs in plane space) so a frame stays small when nothing moves. `light` is ARKit's ambient estimate, `{intensity, temperature}` (lumens, kelvin); the layer turns it into spherical harmonics and a light from above, since world tracking gives no direction. `depth` is `{width, height, data, normDepthBufferFromNormView}`: base64 little-endian millimetres from ARKit's smoothed LiDAR depth, with low-confidence pixels as 0, and only CPU depth is offered. `camera` is `{width, height, data}`: base64 of a JPEG of the camera image, already cropped and rotated to the viewport (one pixel per point, longest side at most 960) and stored bottom row first; it is sent on every frame of a session with `camera-access`. The layer decodes it with `createImageBitmap` before running the frame, so a frame waits for its image; a frame whose image finishes decoding after a newer frame arrived is dropped. `XRWebGLBinding.getCameraImage` uploads it once per frame to one texture per binding, which samples correctly at `gl_FragCoord.xy / viewportSize`.
 
 Permissions: `requestSession` triggers the app's prompt. Features are granted per origin; `enabledFeatures` reports what was granted, and modules not granted stay inert (for example `requestHitTestSource` rejects with `NotSupportedError`).
 
@@ -100,7 +100,7 @@ Permissions: `requestSession` triggers the app's prompt. Features are granted pe
 | `plane-detection` | plane meshes | step 3 |
 | `light-estimation` (`XRLightProbe`) | light estimate | step 3 |
 | `depth-sensing` (LiDAR, `cpu-optimized`) | none | step 3 |
-| `camera-access` (`XRWebGLBinding.getCameraImage`) | `XRVideoFrame` / CV data | step 4 |
+| `camera-access` (`XRWebGLBinding.getCameraImage`) | `XRVideoFrame` / CV data | step 4: needs camera-access permission |
 | image tracking (Chrome's draft) | image anchors | later |
 | mesh detection (LiDAR) | none | later |
 | world map save/load | `getWorldMap` / `setWorldMap` | later, as a vendor extension if kept |

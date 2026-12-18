@@ -3,6 +3,7 @@ import { XRPose, XRView, XRViewerPose } from './views';
 import { XRReferenceSpace, XRSpace } from './spaces';
 import type { DepthData, LightData } from '../bridge/protocol';
 import type { XRAnchor, XRAnchorSet } from '../modules/anchors';
+import { XRCamera, type CameraImage } from '../modules/camera';
 import type { XRCPUDepthInformation } from '../modules/depth';
 import { XRLightEstimate, XRLightProbe } from '../modules/lighting';
 import type { XRPlaneSet } from '../modules/planes';
@@ -35,6 +36,7 @@ export interface FrameState {
   planes: Map<string, Mat4>;
   light: LightData | null;
   depth: DepthData | null;
+  camera: CameraImage | null;
 }
 
 export class XRFrame {
@@ -47,6 +49,7 @@ export class XRFrame {
   /** @internal */
   animationFrame = false;
   private planeSet: XRPlaneSet | null = null;
+  private cameraObject: XRCamera | null = null;
 
   /** @internal */
   constructor(session: XRSession, state: FrameState, predictedDisplayTime: number) {
@@ -71,7 +74,7 @@ export class XRFrame {
     const inverse = base && invert(base);
     if (!inverse) return null;
     const transform = XRRigidTransform.fromMatrix(multiply(inverse, this.state.viewer));
-    const view = new XRView('none', this.state.projection, transform, this.session);
+    const view = new XRView('none', this.state.projection, transform, this.session, this.camera());
     return new XRViewerPose(transform, [view], this.state.emulatedPosition);
   }
 
@@ -118,6 +121,12 @@ export class XRFrame {
   getHitTestResultsForTransientInput(source: XRTransientInputHitTestSource): XRTransientInputHitTestResult[] {
     this.checkActive();
     return this.session.hitTestManager.transientResults(this, source);
+  }
+
+  private camera(): XRCamera | null {
+    if (!this.state.camera || !this.session.enabledFeatures.includes('camera-access')) return null;
+    this.cameraObject ??= new XRCamera(this, this.state.camera);
+    return this.cameraObject;
   }
 
   /** @internal `space` expressed in `baseSpace`, or null when either can't be located. */

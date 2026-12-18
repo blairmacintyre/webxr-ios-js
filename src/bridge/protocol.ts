@@ -34,6 +34,17 @@ export interface FrameMessage {
   planes?: PlaneChanges;
   light?: LightData;
   depth?: DepthData;
+  camera?: CameraImageData;
+}
+
+/**
+ * The camera image behind the view, for `camera-access`: base64 of a JPEG already cropped and rotated to the
+ * viewport, stored bottom row first so that it uploads to a WebGL texture the right way up.
+ */
+export interface CameraImageData {
+  width: number;
+  height: number;
+  data: string;
 }
 
 export type PlaneOrientation = 'horizontal' | 'vertical';

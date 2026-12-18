@@ -6,6 +6,7 @@ import { Presentation } from '../layers/presentation';
 import { XRWebGLLayer } from '../layers/XRWebGLLayer';
 import { fromArray, identity, perspective, type Mat4 } from '../math/mat4';
 import { AnchorManager, type XRAnchor } from '../modules/anchors';
+import { decodeCameraImage, type CameraImage } from '../modules/camera';
 import { DepthManager, type DepthConfiguration, type XRDepthDataFormat, type XRDepthUsage } from '../modules/depth';
 import { XRLightProbe, type XRReflectionFormat } from '../modules/lighting';
 import { PlaneManager } from '../modules/planes';
@@ -102,6 +103,8 @@ export class XRSession extends EventTarget {
   private readonly rootSpaces = new Set<XRReferenceSpace>();
   private floorY: number | null = null;
   private viewportPoints = { width: 0, height: 0 };
+  /** Counts native frames, so a frame whose camera image decodes after a newer frame arrived is dropped. */
+  private frameSequence = 0;
   private readonly unsubscribers: (() => void)[] = [];
   private readonly presentation: Presentation | null;
   private readonly touchInput: TouchInput | null;
@@ -249,6 +252,27 @@ export class XRSession extends EventTarget {
 
   private onNativeFrame(message: FrameMessage): void {
     if (this.ended) return;
+    const sequence = ++this.frameSequence;
+    if (!message.camera || !this.enabledFeatures.includes('camera-access')) {
+      this.processFrame(message, null);
+      return;
+    }
+    decodeCameraImage(this.win, message.camera)
+      .catch(() => null)
+      .then((camera) => {
+        if (this.ended || sequence !== this.frameSequence) {
+          camera?.bitmap.close();
+          return;
+        }
+        try {
+          this.processFrame(message, camera);
+        } finally {
+          camera?.bitmap.close();
+        }
+      });
+  }
+
+  private processFrame(message: FrameMessage, camera: CameraImage | null): void {
     this.viewportPoints = message.viewport;
     const viewer = fromArray(message.viewer);
     this.updateFloor(message.floor ?? null, viewer);
@@ -268,6 +292,7 @@ export class XRSession extends EventTarget {
         planes,
         light: message.light ?? null,
         depth: message.depth ?? null,
+        camera,
       },
       message.timestamp,
     );
@@ -368,6 +393,7 @@ export class XRSession extends EventTarget {
           planes: new Map(),
           light: null,
           depth: null,
+          camera: null,
         },
         0,
       );
