@@ -1,9 +1,18 @@
-# WebXR Viewer Javascript
+# webxr-ios-js
 
-This repo contains the Javascript that implements the WebXR Device API for use *only* in Mozilla's WebXR Viewer.
+The JavaScript that implements the WebXR Device API inside **WebXR Browser** for iOS (the 2026 revival of Mozilla's WebXR Viewer), backed by ARKit through the browser's native bridge.
 
-This is not a polyfill for general use! Do not include it in your projects.
+This is not a polyfill for general use. It only works inside WebXR Browser.
 
-If you need a WebXR polyfill, use [the one provided by the Immersive Web Community Group](https://github.com/immersive-web/webxr-polyfill).
+- Design and protocol: [docs/DESIGN.md](docs/DESIGN.md)
+- The 2020 WebXR Viewer code: [legacy-2020/](legacy-2020/)
 
-This implementation of WebXR supports a number of features that are non-standard, but are implemented in the WebXR Viewer.  Details can be found in [Extensions.md](Extensions.md).
+## Development
+
+```
+npm install
+npm run build      # dist/webxr-ios.js and dist/webxr-ios.dev.js
+npm run dev        # rebuild on change
+npm test
+npm run check      # typecheck, tests and build
+```

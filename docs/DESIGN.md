@@ -1,0 +1,120 @@
+# webxr-ios-js 2026: design
+
+This branch rebuilds the JavaScript side of WebXR for **WebXR Browser** (the 2026 revival of Mozilla's WebXR Viewer, in `firefox-ios-webxr2026`). It implements the current WebXR Device API, backed by ARKit through the browser's native bridge. The 2020 code is kept for reference in `legacy-2020/`; the 2020 build (`dist/webxr-2.0.js`) is what the app bundles until this one replaces it.
+
+## Goals
+
+- Standard WebXR: pages written for Chrome on Android (immersive-web samples, three.js, Babylon.js, A-Frame, `<model-viewer>`) run unchanged.
+- `immersive-ar` sessions plus `inline`. No `immersive-vr`.
+- Small and standalone: no dependency on `immersive-web/webxr-polyfill`. TypeScript, built with esbuild into one script.
+- A versioned native↔JS protocol (v2), so the app and this layer can change independently.
+
+Non-goals: running in other browsers, VR headsets, and the 2020 non-standard APIs (they map onto standard modules instead; see below).
+
+## How it gets into a page
+
+The app injects a small stub into every main frame (`WebXRStub.js` in the app). It defines `navigator.xr` and, on the first `requestSession`, asks native to evaluate this bundle in the page world, then forwards the call. The bundle installs `navigator.xr` (replacing the stub) and the `XR*` classes on `window`. If the web view ever exposes a native `navigator.xr` that supports `immersive-ar`, the stub steps aside; otherwise this layer replaces it.
+
+## Structure
+
+```
+src/
+  index.ts            installs navigator.xr and the XR* globals
+  bridge/             protocol v2: transport, message types, request/response
+  core/               XRSystem, XRSession, XRFrame, spaces, views, poses, XRRigidTransform, events
+  layers/             XRWebGLLayer (and XRWebGLBinding for camera access)
+  input/              transient-pointer input from touches, select events
+  modules/            hit-test, anchors, plane-detection, light-estimation, dom-overlay, depth-sensing, camera-access
+  math/               small mat4/quat helpers (no gl-matrix dependency)
+test/                 vitest unit tests, driven by a fake native bridge
+harness/              a desktop page with a simulated native side, for working without a device
+```
+
+Output: `dist/webxr-ios.js` (IIFE, ES2022, minified, with a source map), plus `dist/webxr-ios.dev.js` (unminified).
+
+## Rendering model
+
+The page's WebGL canvas is the AR overlay. Native draws the camera image in a view behind the transparent web view, and only advances the camera image when the page says it drew the matching frame.
+
+- `XRWebGLLayer(session, gl)` uses the default framebuffer (`framebuffer` is `null`). When it becomes the session's `baseLayer`, the layer makes its canvas fill the viewport (fixed position, full size, device-pixel resolution) and restores it when the session ends.
+- `environmentBlendMode` is `"alpha-blend"`: pages clear to transparent, and the camera shows through.
+- One `XRView` (`eye: "none"`), with ARKit's projection matrix for the current viewport and orientation.
+- Frame loop: native sends a `frame` message per camera frame. The layer runs the session's `requestAnimationFrame` callbacks with an `XRFrame` for it, then posts `frameDone` with that frame's timestamp, also when no callbacks were queued. This replaces the 2020 `onUpdate` handshake.
+
+## Coordinates
+
+ARKit and WebXR both use right-handed, Y-up, meter coordinates.
+
+| Reference space | Meaning here |
+|---|---|
+| `viewer` | the camera |
+| `local` | ARKit's world origin (where the session started) |
+| `local-floor` | `local`, moved down to the floor: the lowest large horizontal plane once one is found, an estimate before that |
+| `unbounded` | same origin as `local`; ARKit tracks large spaces |
+| `bounded-floor` | not supported |
+
+ARKit relocalization or a tracking reset makes the origin jump; that fires `reset` on the reference spaces.
+
+## Protocol v2
+
+One message handler, `window.webkit.messageHandlers.webxr`, carries every JS→native message as `{v: 2, type, id?, ...}`. Native answers and pushes with one global, `__webxrIOS.receive(message)`. Requests that need an answer carry an `id`; the answer is `{type: "reply", id, ok, result | error}`. Matrices are 16 numbers, column-major. Times are milliseconds on the native clock.
+
+JS → native:
+
+| type | body | reply |
+|---|---|---|
+| `hello` | `{versions: [2]}` | `{version, features, device: {screen, lidar, frontCamera}}` |
+| `requestSession` | `{mode, requiredFeatures, optionalFeatures}` | `{enabledFeatures}` or error (`NotSupportedError`, `NotAllowedError`) |
+| `endSession` | | |
+| `frameDone` | `{timestamp}` | |
+| `hitTestSource` | `{sourceId, space: "viewer" \| "local", origin, direction, entityTypes}` | |
+| `cancelHitTestSource` | `{sourceId}` | |
+| `hitTest` | `{origin, direction, entityTypes}` (one-off, for transient input) | `{results: [{transform, planeId?}]}` |
+| `createAnchor` | `{transform}` or `{planeId, transform}` | `{anchorId}` |
+| `deleteAnchor` | `{anchorId}` | |
+| `setFeatureOptions` | per-module options, e.g. depth usage and format | |
+
+Native → JS:
+
+| type | body |
+|---|---|
+| `frame` | `{timestamp, viewer: transform, projection, viewport: {width, height}, tracking, anchors?, planes?, hitTests?, light?, depth?, camera?}` |
+| `visibility` | `{state: "visible" \| "hidden"}` (app background, interruptions) |
+| `reset` | `{transform?}` (origin moved) |
+| `sessionEnded` | `{reason: "user" \| "navigation" \| "error"}` |
+| `resize` | `{width, height}` |
+
+Anchors and planes are sent as changes (`added`, `updated`, `removed`) so a frame stays small when nothing moves. Native keeps speaking v1 for pages that use the 2020 polyfill, chosen by which handler the page posts to.
+
+Permissions: `requestSession` triggers the app's prompt. Features are granted per origin; `enabledFeatures` reports what was granted, and modules not granted stay inert (for example `requestHitTestSource` rejects with `NotSupportedError`).
+
+## Features
+
+| Feature | 2020 equivalent | Plan |
+|---|---|---|
+| core session, `viewer`/`local`/`local-floor`/`unbounded` | `XRDevice` session | step 1 |
+| transient-pointer input (screen taps), `select*` events | custom touch handling | step 1, in JS from touch events |
+| `dom-overlay` | page HTML over camera | step 1: the page already is the overlay |
+| `hit-test` (including transient input) | `requestHitTest`, `XRHitResult` | step 2 |
+| `anchors` | `addAnchor` / `XRAnchor` | step 2 |
+| `plane-detection` | plane meshes | step 3 |
+| `light-estimation` (`XRLightProbe`) | light estimate | step 3 |
+| `depth-sensing` (LiDAR, `cpu-optimized`) | none | step 3 |
+| `camera-access` (`XRWebGLBinding.getCameraImage`) | `XRVideoFrame` / CV data | step 4 |
+| image tracking (Chrome's draft) | image anchors | later |
+| mesh detection (LiDAR) | none | later |
+| world map save/load | `getWorldMap` / `setWorldMap` | later, as a vendor extension if kept |
+| face tracking | `XRFaceMesh` | dropped unless asked for |
+
+## Testing
+
+- Unit tests (vitest + jsdom) drive the layer through a fake native bridge: scripted frames, anchors, hit results.
+- `harness/` serves a page with a simulated native side (a camera you move with the mouse), so samples can be tried on a desktop browser.
+- On device: the immersive-web samples (AR barebones, hit test, anchors, DOM overlay), three.js AR examples, `<model-viewer>`, A-Frame, Babylon.js.
+
+## Steps
+
+1. Core session, frame loop, `XRWebGLLayer`, reference spaces, transient input, DOM overlay; native protocol v2 in XRKit. The immersive-web "AR barebones" sample and three.js `webxr_ar_cones` run.
+2. Hit test and anchors (three.js `webxr_ar_hittest`, immersive-web hit-test and anchors samples).
+3. Planes, light estimation, depth sensing.
+4. Camera access; the app bundles this build instead of `webxr-2.0.js`.
