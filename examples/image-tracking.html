@@ -60,13 +60,42 @@
 
       const VERTEX = `
         attribute vec3 position;
+        attribute vec3 normal;
         uniform mat4 projection, view, model;
-        uniform vec3 scale;
-        void main() { gl_Position = projection * view * model * vec4(position * scale, 1.0); }`;
+        varying float shade;
+        void main() {
+          shade = 0.65 + 0.35 * abs(dot(normalize(mat3(model) * normal), normalize(vec3(0.3, 1.0, 0.5))));
+          gl_Position = projection * view * model * vec4(position, 1.0);
+        }`;
       const FRAGMENT = `
         precision mediump float;
         uniform vec3 color;
-        void main() { gl_FragColor = vec4(color, 1.0); }`;
+        varying float shade;
+        void main() { gl_FragColor = vec4(color * shade, 1.0); }`;
+
+      // WebGL draws lines one pixel wide on iOS whatever lineWidth says, so each line is a thin square bar.
+      function bar(a, b, thickness) {
+        const d = a.map((v, i) => b[i] - v);
+        const length = Math.hypot(...d);
+        const u = d.map((v) => v / length);
+        const helper = Math.abs(u[1]) < 0.9 ? [0, 1, 0] : [1, 0, 0];
+        const cross = (x, y) => [x[1] * y[2] - x[2] * y[1], x[2] * y[0] - x[0] * y[2], x[0] * y[1] - x[1] * y[0]];
+        const n1 = cross(u, helper).map((v, _, all) => v / Math.hypot(...all));
+        const n2 = cross(u, n1);
+        const h = thickness / 2;
+        const corner = (p, s1, s2) => p.map((v, i) => v + (n1[i] * s1 + n2[i] * s2) * h);
+        const data = [];
+        const quad = (p, q, normal) => {
+          for (const [x, y] of [[0, 0], [1, 0], [1, 1], [0, 0], [1, 1], [0, 1]]) data.push(...(x ? q : p)[y], ...normal);
+        };
+        for (const [s1, s2, t1, t2, normal] of [
+          [1, -1, 1, 1, n1], [-1, 1, -1, -1, n1.map((v) => -v)],
+          [1, 1, -1, 1, n2], [-1, -1, 1, -1, n2.map((v) => -v)],
+        ]) {
+          quad([corner(a, s1, s2), corner(a, t1, t2)], [corner(b, s1, s2), corner(b, t1, t2)], normal);
+        }
+        return data;
+      }
 
       function compile(gl, type, source) {
         const shader = gl.createShader(type);
@@ -106,12 +135,12 @@
         // The image's outline in the XZ plane (one unit = the image's width), then X, Y and Z axes.
         const aspect = target.height / target.width;
         const outline = [[-0.5, 0, -aspect / 2], [0.5, 0, -aspect / 2], [0.5, 0, aspect / 2], [-0.5, 0, aspect / 2]];
-        const lines = [];
-        outline.forEach((p, i) => lines.push(...p, ...outline[(i + 1) % 4]));
-        lines.push(0, 0, 0, 0.3, 0, 0, 0, 0, 0, 0, 0.3, 0, 0, 0, 0, 0, 0, 0.3);
+        const edges = outline.flatMap((p, i) => bar(p, outline[(i + 1) % 4], 0.03));
+        const axes = [[0.3, 0, 0], [0, 0.3, 0], [0, 0, 0.3]].map((end) => bar([0, 0, 0], end, 0.025));
+        const vertexCount = (data) => data.length / 6;
         const buffer = gl.createBuffer();
         gl.bindBuffer(gl.ARRAY_BUFFER, buffer);
-        gl.bufferData(gl.ARRAY_BUFFER, new Float32Array(lines), gl.STATIC_DRAW);
+        gl.bufferData(gl.ARRAY_BUFFER, new Float32Array([...edges, ...axes.flat()]), gl.STATIC_DRAW);
 
         session.updateRenderState({ baseLayer: new XRWebGLLayer(session, gl) });
         const space = await session.requestReferenceSpace('local');
@@ -127,10 +156,13 @@
           gl.clear(gl.COLOR_BUFFER_BIT | gl.DEPTH_BUFFER_BIT);
           gl.useProgram(program);
           gl.bindBuffer(gl.ARRAY_BUFFER, buffer);
+          gl.enable(gl.DEPTH_TEST);
           const position = gl.getAttribLocation(program, 'position');
+          const normal = gl.getAttribLocation(program, 'normal');
           gl.enableVertexAttribArray(position);
-          gl.vertexAttribPointer(position, 3, gl.FLOAT, false, 12, 0);
-          gl.lineWidth(4);
+          gl.enableVertexAttribArray(normal);
+          gl.vertexAttribPointer(position, 3, gl.FLOAT, false, 24, 0);
+          gl.vertexAttribPointer(normal, 3, gl.FLOAT, false, 24, 12);
           for (const view of pose.views) {
             const viewport = layer.getViewport(view);
             gl.viewport(viewport.x, viewport.y, viewport.width, viewport.height);
@@ -140,13 +172,16 @@
               const imagePose = frame.getPose(result.imageSpace, space);
               if (!imagePose) continue;
               const w = result.measuredWidthInMeters;
-              gl.uniformMatrix4fv(location('model'), false, imagePose.transform.matrix);
-              gl.uniform3fv(location('scale'), [w, w, w]);
+              const model = imagePose.transform.matrix.slice();
+              for (let i = 0; i < 12; i++) model[i] *= w;
+              gl.uniformMatrix4fv(location('model'), false, model);
               gl.uniform3fv(location('color'), result.trackingState === 'tracked' ? [0.2, 1, 0.3] : [1, 0.9, 0.2]);
-              gl.drawArrays(gl.LINES, 0, 8);
+              gl.drawArrays(gl.TRIANGLES, 0, vertexCount(edges));
+              let first = vertexCount(edges);
               [[1, 0.2, 0.2], [0.2, 1, 0.2], [0.3, 0.5, 1]].forEach((color, axis) => {
                 gl.uniform3fv(location('color'), color);
-                gl.drawArrays(gl.LINES, 8 + axis * 2, 2);
+                gl.drawArrays(gl.TRIANGLES, first, vertexCount(axes[axis]));
+                first += vertexCount(axes[axis]);
               });
             }
           }

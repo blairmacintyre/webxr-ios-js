@@ -1,0 +1,180 @@
+<!doctype html>
+<html>
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <title>Plane detection</title>
+    <style>
+      body { font: 16px -apple-system, sans-serif; margin: 2em; }
+      button { font-size: 1.1em; padding: 0.5em 1em; }
+      #overlay { display: none; }
+      #overlay.active { display: block; position: fixed; inset: 0; pointer-events: none; }
+      #readout { position: absolute; left: 0; right: 0; top: 3em; text-align: center; color: white;
+        font-size: 1.2em; text-shadow: 0 0 6px black; white-space: pre-line; }
+    </style>
+  </head>
+  <body>
+    <h1>Plane detection</h1>
+    <p>Each surface ARKit finds is shaded with a thick outline: green for horizontal surfaces, blue for vertical
+      ones. The readout counts them and shows ARKit's labels.</p>
+    <button id="start">Start AR</button>
+    <p id="status"></p>
+    <div id="overlay"><div id="readout"></div></div>
+    <script>
+      const status = document.getElementById('status');
+      const overlay = document.getElementById('overlay');
+      const readout = document.getElementById('readout');
+
+      const VERTEX = `
+        attribute vec3 position;
+        attribute vec3 normal;
+        uniform mat4 projection, view, model;
+        varying float shade;
+        void main() {
+          shade = 0.65 + 0.35 * abs(dot(normalize(mat3(model) * normal), normalize(vec3(0.3, 1.0, 0.5))));
+          gl_Position = projection * view * model * vec4(position, 1.0);
+        }`;
+      const FRAGMENT = `
+        precision mediump float;
+        uniform vec4 color;
+        varying float shade;
+        void main() { gl_FragColor = vec4(color.rgb * shade, color.a); }`;
+
+      // WebGL draws lines one pixel wide on iOS whatever lineWidth says, so each line is a thin square bar.
+      function bar(a, b, thickness) {
+        const d = a.map((v, i) => b[i] - v);
+        const length = Math.hypot(...d);
+        const u = d.map((v) => v / length);
+        const helper = Math.abs(u[1]) < 0.9 ? [0, 1, 0] : [1, 0, 0];
+        const cross = (x, y) => [x[1] * y[2] - x[2] * y[1], x[2] * y[0] - x[0] * y[2], x[0] * y[1] - x[1] * y[0]];
+        const n1 = cross(u, helper).map((v, _, all) => v / Math.hypot(...all));
+        const n2 = cross(u, n1);
+        const h = thickness / 2;
+        const corner = (p, s1, s2) => p.map((v, i) => v + (n1[i] * s1 + n2[i] * s2) * h);
+        const data = [];
+        const quad = (p, q, normal) => {
+          for (const [x, y] of [[0, 0], [1, 0], [1, 1], [0, 0], [1, 1], [0, 1]]) data.push(...(x ? q : p)[y], ...normal);
+        };
+        for (const [s1, s2, t1, t2, normal] of [
+          [1, -1, 1, 1, n1], [-1, 1, -1, -1, n1.map((v) => -v)],
+          [1, 1, -1, 1, n2], [-1, -1, 1, -1, n2.map((v) => -v)],
+        ]) {
+          quad([corner(a, s1, s2), corner(a, t1, t2)], [corner(b, s1, s2), corner(b, t1, t2)], normal);
+        }
+        return data;
+      }
+
+      // The plane's polygon as a triangle fan around its centre (in plane space, +Y is the normal).
+      function fill(points) {
+        const centre = points.reduce((sum, p) => [sum[0] + p[0] / points.length, 0, sum[2] + p[2] / points.length], [0, 0, 0]);
+        const data = [];
+        points.forEach((p, i) => {
+          for (const q of [centre, p, points[(i + 1) % points.length]]) data.push(q[0], 0, q[2], 0, 1, 0);
+        });
+        return data;
+      }
+
+      function compile(gl, type, source) {
+        const shader = gl.createShader(type);
+        gl.shaderSource(shader, source);
+        gl.compileShader(shader);
+        if (!gl.getShaderParameter(shader, gl.COMPILE_STATUS)) throw new Error(gl.getShaderInfoLog(shader));
+        return shader;
+      }
+
+      async function start() {
+        const session = await navigator.xr.requestSession('immersive-ar', {
+          requiredFeatures: ['plane-detection'],
+          optionalFeatures: ['dom-overlay'],
+          domOverlay: { root: overlay },
+        });
+        overlay.classList.add('active');
+        session.addEventListener('end', () => overlay.classList.remove('active'));
+        try {
+          await setUp(session);
+        } catch (error) {
+          session.end();
+          throw error;
+        }
+      }
+
+      async function setUp(session) {
+        const canvas = document.createElement('canvas');
+        const gl = canvas.getContext('webgl', { xrCompatible: true });
+        const program = gl.createProgram();
+        gl.attachShader(program, compile(gl, gl.VERTEX_SHADER, VERTEX));
+        gl.attachShader(program, compile(gl, gl.FRAGMENT_SHADER, FRAGMENT));
+        gl.linkProgram(program);
+        const location = (name) => gl.getUniformLocation(program, name);
+        session.updateRenderState({ baseLayer: new XRWebGLLayer(session, gl) });
+        const space = await session.requestReferenceSpace('local');
+        // Per plane: its buffer, the time it was built, and how many fill and outline vertices it has.
+        const meshes = new Map();
+
+        function mesh(plane) {
+          let entry = meshes.get(plane);
+          if (entry && entry.time === plane.lastChangedTime) return entry;
+          const points = plane.polygon.map((p) => [p.x, 0, p.z]);
+          const surface = fill(points);
+          const outline = points.flatMap((p, i) => bar(p, points[(i + 1) % points.length], 0.02));
+          entry ??= { buffer: gl.createBuffer() };
+          gl.bindBuffer(gl.ARRAY_BUFFER, entry.buffer);
+          gl.bufferData(gl.ARRAY_BUFFER, new Float32Array([...surface, ...outline]), gl.STATIC_DRAW);
+          Object.assign(entry, { time: plane.lastChangedTime, fill: surface.length / 6, outline: outline.length / 6 });
+          meshes.set(plane, entry);
+          return entry;
+        }
+
+        session.requestAnimationFrame(function onFrame(time, frame) {
+          session.requestAnimationFrame(onFrame);
+          const pose = frame.getViewerPose(space);
+          if (!pose) return;
+          const planes = [...(frame.detectedPlanes ?? [])];
+          for (const plane of meshes.keys()) {
+            if (!frame.detectedPlanes?.has(plane)) {
+              gl.deleteBuffer(meshes.get(plane).buffer);
+              meshes.delete(plane);
+            }
+          }
+          const layer = session.renderState.baseLayer;
+          gl.bindFramebuffer(gl.FRAMEBUFFER, layer.framebuffer);
+          gl.clearColor(0, 0, 0, 0);
+          gl.clear(gl.COLOR_BUFFER_BIT | gl.DEPTH_BUFFER_BIT);
+          gl.useProgram(program);
+          gl.enable(gl.BLEND);
+          gl.blendFunc(gl.SRC_ALPHA, gl.ONE_MINUS_SRC_ALPHA);
+          const position = gl.getAttribLocation(program, 'position');
+          const normal = gl.getAttribLocation(program, 'normal');
+          for (const view of pose.views) {
+            const viewport = layer.getViewport(view);
+            gl.viewport(viewport.x, viewport.y, viewport.width, viewport.height);
+            gl.uniformMatrix4fv(location('projection'), false, view.projectionMatrix);
+            gl.uniformMatrix4fv(location('view'), false, view.transform.inverse.matrix);
+            for (const plane of planes) {
+              const planePose = frame.getPose(plane.planeSpace, space);
+              if (!planePose || plane.polygon.length < 3) continue;
+              const entry = mesh(plane);
+              const rgb = plane.orientation === 'vertical' ? [0.3, 0.6, 1] : [0.2, 1, 0.4];
+              gl.bindBuffer(gl.ARRAY_BUFFER, entry.buffer);
+              gl.enableVertexAttribArray(position);
+              gl.enableVertexAttribArray(normal);
+              gl.vertexAttribPointer(position, 3, gl.FLOAT, false, 24, 0);
+              gl.vertexAttribPointer(normal, 3, gl.FLOAT, false, 24, 12);
+              gl.uniformMatrix4fv(location('model'), false, planePose.transform.matrix);
+              gl.uniform4fv(location('color'), [...rgb, 0.25]);
+              gl.drawArrays(gl.TRIANGLES, 0, entry.fill);
+              gl.uniform4fv(location('color'), [...rgb, 1]);
+              gl.drawArrays(gl.TRIANGLES, entry.fill, entry.outline);
+            }
+          }
+          const labels = planes.map((p) => p.semanticLabel).filter(Boolean);
+          readout.textContent = `${planes.length} surfaces` + (labels.length ? `\n${[...new Set(labels)].join(', ')}` : '');
+        });
+      }
+
+      document.getElementById('start').onclick = () => {
+        start().catch((error) => { status.textContent = `${error.name}: ${error.message}`; });
+      };
+    </script>
+  </body>
+</html>
