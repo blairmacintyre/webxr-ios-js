@@ -8,6 +8,7 @@ import type { XRCPUDepthInformation } from '../modules/depth';
 import { XRLightEstimate, XRLightProbe } from '../modules/lighting';
 import type { XRPlaneSet } from '../modules/planes';
 import { FACE_TRACKING_FEATURE, type FacePoses, type XRFaceSet } from '../modules/faces';
+import { IMAGE_TRACKING_FEATURE, type ImagePose, type XRImageTrackingResult } from '../modules/image-tracking';
 import type {
   XRHitTestResult,
   XRHitTestSource,
@@ -40,6 +41,8 @@ export interface FrameState {
   camera: CameraImage | null;
   /** Tracked faces by ID, in `local` coordinates. */
   faces: Map<string, FacePoses>;
+  /** Tracked images by index in `trackedImages`, in `local` coordinates. */
+  images: Map<number, ImagePose>;
 }
 
 export class XRFrame {
@@ -109,6 +112,15 @@ export class XRFrame {
     this.checkActive();
     this.faceSet ??= this.session.faceManager.tracked(this.state);
     return this.faceSet;
+  }
+
+  /** The images found so far, by their index in `trackedImages`. */
+  getImageTrackingResults(): XRImageTrackingResult[] {
+    if (!this.session.enabledFeatures.includes(IMAGE_TRACKING_FEATURE)) {
+      throw new DOMException('The image-tracking feature is not enabled', 'NotSupportedError');
+    }
+    this.checkActive();
+    return this.session.imageTrackingManager.results(this.state);
   }
 
   getLightEstimate(lightProbe: XRLightProbe): XRLightEstimate | null {

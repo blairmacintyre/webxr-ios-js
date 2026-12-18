@@ -106,7 +106,7 @@ Permissions: `requestSession` triggers the app's prompt. Features are granted pe
 | `light-estimation` (`XRLightProbe`) | light estimate | step 3 |
 | `depth-sensing` (LiDAR, `cpu-optimized`) | none | step 3 |
 | `camera-access` (`XRWebGLBinding.getCameraImage`) | `XRVideoFrame` / CV data | step 4: needs camera-access permission |
-| image tracking (Chrome's draft) | image anchors | later |
+| image tracking (Chrome's draft) | image anchors | `image-tracking` (below) |
 | mesh detection (LiDAR) | none | later |
 | world map save/load | `getWorldMap` / `setWorldMap` | custom feature `webxr-ios-world-map` (below) |
 | face tracking (front camera) | `XRFaceMesh` | custom feature `webxr-ios-face-tracking` (below) |
@@ -120,7 +120,7 @@ A custom feature, requested in `optionalFeatures` or `requiredFeatures`. It need
 - `session.loadWorldMap(map | ArrayBuffer | typed array)` restarts tracking from the map. Earlier anchors are deleted and the reference spaces fire `reset`; once ARKit recognizes the room, poses line up with the session the map came from.
 - Persistent anchors use the anchors module's persistence API (as in Meta's browser), backed by the map rather than browser storage: `anchor.requestPersistentHandle()` keeps an anchor in maps saved from then on and returns its handle; after `loadWorldMap`, `session.persistentAnchors` lists the map's handles and `session.restorePersistentAnchor(handle)` tracks one again; `session.deletePersistentAnchor(handle)` removes it from later maps. `anchor.delete()` on a persistent anchor only stops tracking it.
 
-`examples/world-map.html` places persistent cubes and saves and loads the map in local storage.
+`examples/world-map.html` places persistent cubes and saves and loads the map in IndexedDB.
 
 ## Face tracking (`webxr-ios-face-tracking`)
 
@@ -132,6 +132,18 @@ A custom feature that runs the session on the front (TrueDepth) camera with ARKi
 On the wire each frame carries `faces: [{id, transform, vertices, blendShapes, leftEye, rightEye, lookAt, indices?, uvs?}]`, with the buffers as base64; `indices` and `uvs` come only the first time a face is seen.
 
 `examples/face.html` draws the face mesh and eyes and shows a few blend shapes.
+
+## Image tracking (`image-tracking`)
+
+Chrome's draft marker-tracking API (https://immersive-web.github.io/marker-tracking/), with ARKit image detection. It needs world sensing and the rear camera, so it can't be combined with face tracking.
+
+- `requestSession(mode, {requiredFeatures: ['image-tracking'], trackedImages: [{image, widthInMeters}]})`. `image` is any `CanvasImageSource` or `ImageData`; the layer draws it into a canvas, scales it so its longest side is at most 1024 pixels, and sends it as base64 PNG. Requiring the feature without images fails with `NotSupportedError`; asking for it as optional without images drops it.
+- `session.getTrackedImageScores()` resolves to `"trackable"` or `"untrackable"` per image, from ARKit's `ARReferenceImage.validate`. Untrackable images are never reported.
+- `frame.getImageTrackingResults()` lists the images ARKit has found, by `index` into `trackedImages`: `imageSpace` (centred on the image, +X right, +Y out of its front, +Z toward its bottom edge), `trackingState` (`"tracked"`, or `"emulated"` when it is out of view and its last pose is kept) and `measuredWidthInMeters` (ARKit's scale estimate times the given width).
+
+ARKit follows at most four images at once. On the wire `requestSession` sends `trackedImages: [{image, widthInMeters}]` and the reply carries `trackedImageScores`; each frame carries `images: [{index, transform, tracked, measuredWidth}]`.
+
+`examples/image-tracking.html` draws a target to show on another screen and outlines it when tracked.
 
 ## Testing
 

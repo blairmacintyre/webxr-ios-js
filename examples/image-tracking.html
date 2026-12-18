@@ -1,0 +1,165 @@
+<!doctype html>
+<html>
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <title>Image tracking</title>
+    <style>
+      body { font: 16px -apple-system, sans-serif; margin: 2em; }
+      button { font-size: 1.1em; padding: 0.5em 1em; }
+      input { font-size: 1em; width: 4em; }
+      #target { display: block; width: 100%; max-width: 40em; margin: 1em 0; border: 1px solid #ccc; }
+      #overlay { display: none; }
+      #overlay.active { display: block; position: fixed; inset: 0; pointer-events: none; }
+      #readout { position: absolute; left: 0; right: 0; top: 3em; text-align: center; color: white;
+        font-size: 1.2em; text-shadow: 0 0 6px black; white-space: pre-line; }
+    </style>
+  </head>
+  <body>
+    <h1>Image tracking</h1>
+    <p>Open this page on another screen (or print it) and point the phone at the picture below. A green frame and
+      axes should sit on the picture while ARKit tracks it, turning yellow when it is out of view.
+      Enter the picture's real width as shown on that screen; ARKit refines the size itself.</p>
+    <canvas id="target" width="1000" height="700"></canvas>
+    <p>Width: <input id="width" type="number" value="20" min="1" step="0.5" /> cm</p>
+    <button id="start">Start AR</button>
+    <p id="status"></p>
+    <div id="overlay"><div id="readout"></div></div>
+    <script>
+      const status = document.getElementById('status');
+      const overlay = document.getElementById('overlay');
+      const readout = document.getElementById('readout');
+      const target = document.getElementById('target');
+
+      // A fixed pseudo-random collage: ARKit needs plenty of high-contrast, non-repeating detail.
+      function drawTarget() {
+        const c = target.getContext('2d');
+        let seed = 7;
+        const random = () => ((seed = (seed * 16807) % 2147483647) - 1) / 2147483646;
+        c.fillStyle = '#fff';
+        c.fillRect(0, 0, target.width, target.height);
+        const colors = ['#111', '#d22', '#26c', '#1a4', '#e90', '#828'];
+        for (let i = 0; i < 160; i++) {
+          c.fillStyle = colors[Math.floor(random() * colors.length)];
+          const x = random() * target.width, y = random() * target.height, s = 15 + random() * 70;
+          if (random() < 0.5) {
+            c.fillRect(x, y, s, s * (0.3 + random()));
+          } else {
+            c.beginPath();
+            c.arc(x, y, s / 2, 0, Math.PI * 2);
+            c.fill();
+          }
+        }
+        c.fillStyle = '#000';
+        c.font = 'bold 90px sans-serif';
+        c.fillText('WebXR', 40, 110);
+        c.lineWidth = 16;
+        c.strokeRect(8, 8, target.width - 16, target.height - 16);
+      }
+      drawTarget();
+
+      const VERTEX = `
+        attribute vec3 position;
+        uniform mat4 projection, view, model;
+        uniform vec3 scale;
+        void main() { gl_Position = projection * view * model * vec4(position * scale, 1.0); }`;
+      const FRAGMENT = `
+        precision mediump float;
+        uniform vec3 color;
+        void main() { gl_FragColor = vec4(color, 1.0); }`;
+
+      function compile(gl, type, source) {
+        const shader = gl.createShader(type);
+        gl.shaderSource(shader, source);
+        gl.compileShader(shader);
+        if (!gl.getShaderParameter(shader, gl.COMPILE_STATUS)) throw new Error(gl.getShaderInfoLog(shader));
+        return shader;
+      }
+
+      async function start() {
+        const widthInMeters = Number(document.getElementById('width').value) / 100;
+        const session = await navigator.xr.requestSession('immersive-ar', {
+          requiredFeatures: ['image-tracking'],
+          optionalFeatures: ['dom-overlay'],
+          domOverlay: { root: overlay },
+          trackedImages: [{ image: target, widthInMeters }],
+        });
+        overlay.classList.add('active');
+        session.addEventListener('end', () => overlay.classList.remove('active'));
+        try {
+          await setUp(session);
+        } catch (error) {
+          session.end();
+          throw error;
+        }
+      }
+
+      async function setUp(session) {
+        const [score] = await session.getTrackedImageScores();
+        const canvas = document.createElement('canvas');
+        const gl = canvas.getContext('webgl', { xrCompatible: true });
+        const program = gl.createProgram();
+        gl.attachShader(program, compile(gl, gl.VERTEX_SHADER, VERTEX));
+        gl.attachShader(program, compile(gl, gl.FRAGMENT_SHADER, FRAGMENT));
+        gl.linkProgram(program);
+        const location = (name) => gl.getUniformLocation(program, name);
+        // The image's outline in the XZ plane (one unit = the image's width), then X, Y and Z axes.
+        const aspect = target.height / target.width;
+        const outline = [[-0.5, 0, -aspect / 2], [0.5, 0, -aspect / 2], [0.5, 0, aspect / 2], [-0.5, 0, aspect / 2]];
+        const lines = [];
+        outline.forEach((p, i) => lines.push(...p, ...outline[(i + 1) % 4]));
+        lines.push(0, 0, 0, 0.3, 0, 0, 0, 0, 0, 0, 0.3, 0, 0, 0, 0, 0, 0, 0.3);
+        const buffer = gl.createBuffer();
+        gl.bindBuffer(gl.ARRAY_BUFFER, buffer);
+        gl.bufferData(gl.ARRAY_BUFFER, new Float32Array(lines), gl.STATIC_DRAW);
+
+        session.updateRenderState({ baseLayer: new XRWebGLLayer(session, gl) });
+        const space = await session.requestReferenceSpace('local');
+
+        session.requestAnimationFrame(function onFrame(time, frame) {
+          session.requestAnimationFrame(onFrame);
+          const pose = frame.getViewerPose(space);
+          if (!pose) return;
+          const results = frame.getImageTrackingResults();
+          const layer = session.renderState.baseLayer;
+          gl.bindFramebuffer(gl.FRAMEBUFFER, layer.framebuffer);
+          gl.clearColor(0, 0, 0, 0);
+          gl.clear(gl.COLOR_BUFFER_BIT | gl.DEPTH_BUFFER_BIT);
+          gl.useProgram(program);
+          gl.bindBuffer(gl.ARRAY_BUFFER, buffer);
+          const position = gl.getAttribLocation(program, 'position');
+          gl.enableVertexAttribArray(position);
+          gl.vertexAttribPointer(position, 3, gl.FLOAT, false, 12, 0);
+          gl.lineWidth(4);
+          for (const view of pose.views) {
+            const viewport = layer.getViewport(view);
+            gl.viewport(viewport.x, viewport.y, viewport.width, viewport.height);
+            gl.uniformMatrix4fv(location('projection'), false, view.projectionMatrix);
+            gl.uniformMatrix4fv(location('view'), false, view.transform.inverse.matrix);
+            for (const result of results) {
+              const imagePose = frame.getPose(result.imageSpace, space);
+              if (!imagePose) continue;
+              const w = result.measuredWidthInMeters;
+              gl.uniformMatrix4fv(location('model'), false, imagePose.transform.matrix);
+              gl.uniform3fv(location('scale'), [w, w, w]);
+              gl.uniform3fv(location('color'), result.trackingState === 'tracked' ? [0.2, 1, 0.3] : [1, 0.9, 0.2]);
+              gl.drawArrays(gl.LINES, 0, 8);
+              [[1, 0.2, 0.2], [0.2, 1, 0.2], [0.3, 0.5, 1]].forEach((color, axis) => {
+                gl.uniform3fv(location('color'), color);
+                gl.drawArrays(gl.LINES, 8 + axis * 2, 2);
+              });
+            }
+          }
+          const result = results[0];
+          readout.textContent = `Score: ${score}\n` + (result
+            ? `${result.trackingState}, measured width ${(result.measuredWidthInMeters * 100).toFixed(1)} cm`
+            : 'Looking for the image…');
+        });
+      }
+
+      document.getElementById('start').onclick = () => {
+        start().catch((error) => { status.textContent = `${error.name}: ${error.message}`; });
+      };
+    </script>
+  </body>
+</html>

@@ -1,5 +1,14 @@
 import { install } from '../src/index';
-import type { CameraImageData, DepthData, LightData, NativeMessage, PlaneChanges, WorldMappingStatus, FaceData } from '../src/bridge/protocol';
+import type {
+  CameraImageData,
+  DepthData,
+  FaceData,
+  ImageTrackingData,
+  LightData,
+  NativeMessage,
+  PlaneChanges,
+  WorldMappingStatus,
+} from '../src/bridge/protocol';
 import type { XRSystem } from '../src/core/XRSystem';
 
 export interface PostedMessage {
@@ -33,6 +42,8 @@ export class FakeNative {
   /** What `getWorldMap` returns, base64, and the handles `loadWorldMap` restores. */
   worldMapData = 'AAEC';
   persistentHandles: string[] = [];
+  /** What `requestSession` reports for the session's tracked images. */
+  trackedImageScores: ('untrackable' | 'trackable')[] | null = null;
   readonly system: XRSystem;
 
   constructor() {
@@ -75,6 +86,7 @@ export class FakeNative {
       camera?: CameraImageData;
       worldMapping?: WorldMappingStatus;
       faces?: FaceData[];
+      images?: ImageTrackingData[];
     } = {},
   ): void {
     const width = options.width ?? 400;
@@ -95,6 +107,7 @@ export class FakeNative {
       ...(options.camera ? { camera: options.camera } : {}),
       ...(options.worldMapping ? { worldMapping: options.worldMapping } : {}),
       ...(options.faces ? { faces: options.faces } : {}),
+      ...(options.images ? { images: options.images } : {}),
     });
   }
 
@@ -121,7 +134,11 @@ export class FakeNative {
           return;
         }
         const requested = [...(message.requiredFeatures as string[]), ...(message.optionalFeatures as string[])];
-        this.push({ type: 'reply', id, ok: true, result: { enabledFeatures: this.enabledFeatures ?? requested } });
+        const result = {
+          enabledFeatures: this.enabledFeatures ?? requested,
+          ...(this.trackedImageScores ? { trackedImageScores: this.trackedImageScores } : {}),
+        };
+        this.push({ type: 'reply', id, ok: true, result });
       }
     });
   }

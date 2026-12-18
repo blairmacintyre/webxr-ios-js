@@ -2,6 +2,7 @@ import type { Bridge } from '../bridge/bridge';
 import type { HelloResult, RequestSessionResult } from '../bridge/protocol';
 import { PROTOCOL_VERSION } from '../bridge/protocol';
 import { chooseDepthConfiguration, type DepthStateInit } from '../modules/depth';
+import { encodeTrackedImages, IMAGE_TRACKING_FEATURE } from '../modules/image-tracking';
 import { defineEventHandlers } from './events';
 import { XRSession, type XRSessionMode } from './XRSession';
 
@@ -12,6 +13,7 @@ interface SessionInit {
   optionalFeatures?: unknown[];
   domOverlay?: { root?: Element | null } | null;
   depthSensing?: DepthStateInit | null;
+  trackedImages?: unknown[] | null;
 }
 
 /** `navigator.xr`. */
@@ -74,10 +76,21 @@ export class XRSystem extends EventTarget {
         }
         removeFeature(optional, 'depth-sensing');
       }
+      let trackedImages: Awaited<ReturnType<typeof encodeTrackedImages>> = [];
+      if (required.includes(IMAGE_TRACKING_FEATURE) || optional.includes(IMAGE_TRACKING_FEATURE)) {
+        if (init.trackedImages?.length) {
+          trackedImages = await encodeTrackedImages(init.trackedImages, this.win.document);
+        } else if (required.includes(IMAGE_TRACKING_FEATURE)) {
+          throw new DOMException('image-tracking needs trackedImages', 'NotSupportedError');
+        } else {
+          removeFeature(optional, IMAGE_TRACKING_FEATURE);
+        }
+      }
       const result = await this.bridge.request<RequestSessionResult>('requestSession', {
         mode,
         requiredFeatures: unique(['viewer', 'local', ...required]),
         optionalFeatures: unique(optional),
+        ...(trackedImages.length ? { trackedImages } : {}),
       });
       const session = new XRSession({
         mode,
@@ -86,6 +99,7 @@ export class XRSystem extends EventTarget {
         pixelRatio: hello.device.screen?.scale ?? (this.win.devicePixelRatio || 1),
         domOverlayRoot: root,
         depth,
+        trackedImageScores: result.trackedImageScores ?? [],
         onEnd: (ended) => {
           if (this.immersiveSession === ended) this.immersiveSession = null;
         },

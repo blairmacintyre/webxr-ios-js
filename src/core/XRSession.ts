@@ -11,6 +11,12 @@ import { DepthManager, type DepthConfiguration, type XRDepthDataFormat, type XRD
 import { XRLightProbe, type XRReflectionFormat } from '../modules/lighting';
 import { PlaneManager } from '../modules/planes';
 import { FACE_TRACKING_FEATURE, FaceManager, type FacePoses } from '../modules/faces';
+import {
+  IMAGE_TRACKING_FEATURE,
+  ImageTrackingManager,
+  type ImagePose,
+  type XRImageTrackingScore,
+} from '../modules/image-tracking';
 import { WorldMapManager, type XRWorldMap } from '../modules/world-map';
 import type { WorldMappingStatus } from '../bridge/protocol';
 import {
@@ -47,6 +53,8 @@ export interface SessionOptions {
   domOverlayRoot: Element | null;
   /** The depth usage and format agreed for `depth-sensing`, if requested. */
   depth?: DepthConfiguration | null;
+  /** Native's verdict on each of the session's `trackedImages`. */
+  trackedImageScores?: XRImageTrackingScore[];
   onEnd: (session: XRSession) => void;
   /** For inline sessions: whether an immersive session is running, which pauses inline frames. */
   isSuspended?: () => boolean;
@@ -80,6 +88,8 @@ export class XRSession extends EventTarget {
   readonly worldMapManager: WorldMapManager;
   /** @internal */
   readonly faceManager: FaceManager;
+  /** @internal */
+  readonly imageTrackingManager: ImageTrackingManager;
   /** @internal */
   readonly planeManager: PlaneManager;
   /** @internal */
@@ -133,6 +143,7 @@ export class XRSession extends EventTarget {
     this.anchorManager = new AnchorManager(this, immersive ? options.bridge : null);
     this.worldMapManager = new WorldMapManager(this, immersive ? options.bridge : null);
     this.faceManager = new FaceManager(this);
+    this.imageTrackingManager = new ImageTrackingManager(this, options.trackedImageScores ?? []);
     this.planeManager = new PlaneManager(this);
     const depth = immersive && this.enabledFeatures.includes('depth-sensing') ? options.depth ?? null : null;
     this.depthManager = new DepthManager(immersive ? options.bridge : null, depth);
@@ -250,6 +261,14 @@ export class XRSession extends EventTarget {
   }
 
   /** Saves ARKit's map of the room, with the persistent anchors in it. */
+  /** Whether ARKit can track each image in `trackedImages`, in order. */
+  getTrackedImageScores(): Promise<XRImageTrackingScore[]> {
+    if (!this.enabledFeatures.includes(IMAGE_TRACKING_FEATURE)) {
+      return Promise.reject(new DOMException('The image-tracking feature is not enabled', 'NotSupportedError'));
+    }
+    return Promise.resolve([...this.imageTrackingManager.scores]);
+  }
+
   getWorldMap(): Promise<XRWorldMap> {
     return this.worldMapManager.get();
   }
@@ -341,6 +360,9 @@ export class XRSession extends EventTarget {
         faces: this.enabledFeatures.includes(FACE_TRACKING_FEATURE)
           ? this.faceManager.apply(message.faces, this.win.performance.now())
           : new Map<string, FacePoses>(),
+        images: this.enabledFeatures.includes(IMAGE_TRACKING_FEATURE)
+          ? this.imageTrackingManager.apply(message.images)
+          : new Map<number, ImagePose>(),
       },
       message.timestamp,
     );
@@ -443,6 +465,7 @@ export class XRSession extends EventTarget {
           depth: null,
           camera: null,
           faces: new Map(),
+          images: new Map(),
         },
         0,
       );
@@ -506,6 +529,7 @@ export class XRSession extends EventTarget {
     this.anchorManager.clear();
     this.planeManager.clear();
     this.faceManager.clear();
+    this.imageTrackingManager.clear();
     this.depthManager.clear();
     this.presentation?.end();
     if (this.inlineFrameRequest !== null) this.win.cancelAnimationFrame(this.inlineFrameRequest);

@@ -14,6 +14,23 @@ export interface HelloResult {
 
 export interface RequestSessionResult {
   enabledFeatures: string[];
+  /** Whether ARKit can track each of the session's `trackedImages`, in order. */
+  trackedImageScores?: ('untrackable' | 'trackable')[];
+}
+
+/** An image the page wants tracked: base64 PNG and its real-world width. */
+export interface TrackedImageData {
+  image: string;
+  widthInMeters: number;
+}
+
+/** A tracked image in a frame. `index` is its position in the session's `trackedImages`. */
+export interface ImageTrackingData {
+  index: number;
+  transform: Matrix;
+  /** False when the image is out of view and ARKit reports its last known pose. */
+  tracked: boolean;
+  measuredWidth: number;
 }
 
 export type TrackingState = 'normal' | 'limited' | 'notAvailable' | 'relocalizing';
@@ -39,6 +56,8 @@ export interface FrameMessage {
   worldMapping?: WorldMappingStatus;
   /** Tracked faces, in sessions with `webxr-ios-face-tracking`. */
   faces?: FaceData[];
+  /** Tracked images, in sessions with `image-tracking`. */
+  images?: ImageTrackingData[];
 }
 
 export interface FaceData {

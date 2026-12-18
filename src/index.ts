@@ -18,6 +18,7 @@ import { XRWebGLLayer } from './layers/XRWebGLLayer';
 import { XRAnchor, XRAnchorSet } from './modules/anchors';
 import { XRWorldMap } from './modules/world-map';
 import { XRFace, XRFaceSet } from './modules/faces';
+import { XRImageTrackingResult } from './modules/image-tracking';
 import { XRCamera, XRWebGLBinding } from './modules/camera';
 import { XRCPUDepthInformation, XRDepthInformation } from './modules/depth';
 import { XRLightEstimate, XRLightProbe } from './modules/lighting';
@@ -62,6 +63,7 @@ const globals = {
   XRWorldMap,
   XRFace,
   XRFaceSet,
+  XRImageTrackingResult,
   XRPlane,
   XRPlaneSet,
   XRLightProbe,
