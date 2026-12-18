@@ -49,6 +49,7 @@ export class XRSystem extends EventTarget {
         pixelRatio: this.win.devicePixelRatio || 1,
         domOverlayRoot: null,
         onEnd: () => {},
+        isSuspended: () => this.immersiveSession !== null,
         win: this.win,
       });
     }

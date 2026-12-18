@@ -309,4 +309,17 @@ describe('inline sessions', () => {
     expect(pose).toEqual({ x: 0, views: 1 });
     expect(native.messages('frameDone')).toHaveLength(0);
   });
+
+  it('pauses while an immersive session runs and resumes after it ends', async () => {
+    const inline = await native.system.requestSession('inline');
+    const immersive = await startSession();
+    const callback = vi.fn();
+    inline.requestAnimationFrame(callback);
+
+    await new Promise((resolve) => setTimeout(resolve, 50));
+    expect(callback).not.toHaveBeenCalled();
+
+    await immersive.end();
+    await vi.waitFor(() => expect(callback).toHaveBeenCalledTimes(1));
+  });
 });

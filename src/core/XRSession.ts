@@ -31,6 +31,8 @@ export interface SessionOptions {
   pixelRatio: number;
   domOverlayRoot: Element | null;
   onEnd: (session: XRSession) => void;
+  /** For inline sessions: whether an immersive session is running, which pauses inline frames. */
+  isSuspended?: () => boolean;
   win?: Window;
 }
 
@@ -277,6 +279,10 @@ export class XRSession extends EventTarget {
     this.inlineFrameRequest = this.win.requestAnimationFrame(() => {
       this.inlineFrameRequest = null;
       if (this.ended) return;
+      if (this.options.isSuspended?.()) {
+        this.scheduleInlineFrame();
+        return;
+      }
       this.applyPendingRenderState();
       const canvas = this.currentRenderState.baseLayer?.canvas;
       const aspect = canvas && canvas.height ? canvas.width / canvas.height : 1;
