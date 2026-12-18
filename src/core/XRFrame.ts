@@ -1,6 +1,13 @@
 import { invert, multiply, type Mat4 } from '../math/mat4';
 import { XRPose, XRView, XRViewerPose } from './views';
 import { XRReferenceSpace, XRSpace } from './spaces';
+import type { XRAnchor, XRAnchorSet } from '../modules/anchors';
+import type {
+  XRHitTestResult,
+  XRHitTestSource,
+  XRTransientInputHitTestResult,
+  XRTransientInputHitTestSource,
+} from '../modules/hit-test';
 import { XRRigidTransform } from './XRRigidTransform';
 import type { XRSession } from './XRSession';
 
@@ -16,6 +23,10 @@ export interface FrameState {
   floorY: number;
   /** Whether tracking is limited, so poses are estimates. */
   emulatedPosition: boolean;
+  /** Hit-test results per native source ID, in `local` coordinates. */
+  hitTests: Map<number, Mat4[]>;
+  /** Tracked anchors by ID, in `local` coordinates. */
+  anchors: Map<string, Mat4>;
 }
 
 export class XRFrame {
@@ -53,6 +64,29 @@ export class XRFrame {
     const transform = XRRigidTransform.fromMatrix(multiply(inverse, this.state.viewer));
     const view = new XRView('none', this.state.projection, transform, this.session);
     return new XRViewerPose(transform, [view], this.state.emulatedPosition);
+  }
+
+  get trackedAnchors(): XRAnchorSet {
+    return this.session.anchorManager.tracked(this.state);
+  }
+
+  createAnchor(pose: XRRigidTransform, space: XRSpace): Promise<XRAnchor> {
+    if (!this.active) return Promise.reject(new DOMException('The frame is not active', 'InvalidStateError'));
+    if (!(pose instanceof XRRigidTransform)) return Promise.reject(new TypeError('pose must be an XRRigidTransform'));
+    if (!(space instanceof XRSpace)) return Promise.reject(new TypeError('Expected an XRSpace'));
+    const origin = space.originInLocal(this.state);
+    if (!origin) return Promise.reject(new DOMException('The space cannot be located', 'InvalidStateError'));
+    return this.session.createAnchorInLocal(multiply(origin, pose.matrix));
+  }
+
+  getHitTestResults(source: XRHitTestSource): XRHitTestResult[] {
+    this.checkActive();
+    return this.session.hitTestManager.results(this, source);
+  }
+
+  getHitTestResultsForTransientInput(source: XRTransientInputHitTestSource): XRTransientInputHitTestResult[] {
+    this.checkActive();
+    return this.session.hitTestManager.transientResults(this, source);
   }
 
   /** @internal `space` expressed in `baseSpace`, or null when either can't be located. */

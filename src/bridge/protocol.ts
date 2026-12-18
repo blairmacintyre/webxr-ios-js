@@ -27,6 +27,16 @@ export interface FrameMessage {
   tracking: TrackingState;
   /** Height of the floor in `local` coordinates, once native has found it. */
   floor?: number;
+  /** Hit-test results per source ID, nearest first; each a transform with its Y axis along the surface normal. */
+  hitTests?: Record<string, Matrix[]>;
+  /** Every page-created anchor ARKit is tracking this frame. */
+  anchors?: { id: string; transform: Matrix }[];
+}
+
+export type HitTestEntityType = 'point' | 'plane' | 'mesh';
+
+export interface CreateAnchorResult {
+  anchorId: string;
 }
 
 export interface ReplyMessage {
@@ -66,4 +76,13 @@ export type NativeMessage =
   | SessionEndedMessage
   | ResizeMessage;
 
-export type PageMessageType = 'hello' | 'requestSession' | 'endSession' | 'frameDone';
+export type PageMessageType =
+  | 'hello'
+  | 'requestSession'
+  | 'endSession'
+  | 'frameDone'
+  | 'hitTestSource'
+  | 'updateHitTestSource'
+  | 'cancelHitTestSource'
+  | 'createAnchor'
+  | 'deleteAnchor';

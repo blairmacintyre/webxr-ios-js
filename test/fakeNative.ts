@@ -29,6 +29,7 @@ export class FakeNative {
   readonly posted: PostedMessage[] = [];
   enabledFeatures: string[] | null = null;
   denySession: { name: string; message: string } | null = null;
+  private anchorCount = 0;
   readonly system: XRSystem;
 
   constructor() {
@@ -56,7 +57,17 @@ export class FakeNative {
     (window as unknown as { __webxrIOS: { receive(message: NativeMessage): void } }).__webxrIOS.receive(message);
   }
 
-  frame(options: { timestamp?: number; viewer?: number[]; floor?: number; width?: number; height?: number } = {}): void {
+  frame(
+    options: {
+      timestamp?: number;
+      viewer?: number[];
+      floor?: number;
+      width?: number;
+      height?: number;
+      hitTests?: Record<string, number[][]>;
+      anchors?: { id: string; transform: number[] }[];
+    } = {},
+  ): void {
     const width = options.width ?? 400;
     const height = options.height ?? 800;
     this.push({
@@ -67,6 +78,8 @@ export class FakeNative {
       viewport: { width, height },
       tracking: 'normal',
       ...(options.floor === undefined ? {} : { floor: options.floor }),
+      ...(options.hitTests ? { hitTests: options.hitTests } : {}),
+      ...(options.anchors ? { anchors: options.anchors } : {}),
     });
   }
 
@@ -77,6 +90,8 @@ export class FakeNative {
     queueMicrotask(() => {
       if (message.type === 'hello') {
         this.push({ type: 'reply', id, ok: true, result: { version: 2, features: [], device: { screen: { width: 400, height: 800, scale: 3 } } } });
+      } else if (message.type === 'createAnchor') {
+        this.push({ type: 'reply', id, ok: true, result: { anchorId: `anchor-${++this.anchorCount}` } });
       } else if (message.type === 'requestSession') {
         if (this.denySession) {
           this.push({ type: 'reply', id, ok: false, error: this.denySession });

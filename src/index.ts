@@ -15,6 +15,14 @@ import { XRSession } from './core/XRSession';
 import { XRSystem } from './core/XRSystem';
 import { XRInputSource, XRInputSourceArray } from './input/XRInputSource';
 import { XRWebGLLayer } from './layers/XRWebGLLayer';
+import { XRAnchor, XRAnchorSet } from './modules/anchors';
+import {
+  XRHitTestResult,
+  XRHitTestSource,
+  XRTransientInputHitTestResult,
+  XRTransientInputHitTestSource,
+} from './modules/hit-test';
+import { XRRay } from './modules/XRRay';
 
 /** Protocol versions this build speaks with native. */
 export const PROTOCOL_VERSIONS = [PROTOCOL_VERSION] as const;
@@ -38,6 +46,13 @@ const globals = {
   XRInputSourceEvent,
   XRInputSourcesChangeEvent,
   XRReferenceSpaceEvent,
+  XRRay,
+  XRHitTestSource,
+  XRTransientInputHitTestSource,
+  XRHitTestResult,
+  XRTransientInputHitTestResult,
+  XRAnchor,
+  XRAnchorSet,
 };
 
 /** Installs `navigator.xr` and the WebXR classes. Returns the system, or null when there is no native bridge. */

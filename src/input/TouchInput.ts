@@ -40,15 +40,26 @@ export class TouchInput {
     this.queue.length = 0;
   }
 
-  /** The touches that started or ended since the last frame, in order. */
+  /**
+   * The touches that started or ended since the last frame, in order. A tap that starts and ends between two frames
+   * ends one frame later, so the page sees its input source for at least a frame (and transient hit tests can run).
+   */
   takeActions(): TouchAction[] {
     const actions: TouchAction[] = [];
-    for (const { kind, touch } of this.queue.splice(0)) {
+    const started = new Set<Touch>();
+    const deferred: typeof this.queue = [];
+    for (const entry of this.queue.splice(0)) {
+      const { kind, touch } = entry;
       if (kind === 'start') {
         touch.source = new XRInputSource(new XRDerivedSpace(this.session, (frame) => this.rayInLocal(touch, frame)));
+        started.add(touch);
+      } else if (started.has(touch)) {
+        deferred.push(entry);
+        continue;
       }
       if (touch.source) actions.push({ kind, source: touch.source });
     }
+    this.queue.unshift(...deferred);
     return actions;
   }
 

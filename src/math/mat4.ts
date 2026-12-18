@@ -147,3 +147,12 @@ export function perspective(verticalFov: number, aspect: number, near: number, f
   m[14] = (2 * far * near) / (near - far);
   return m;
 }
+
+/** Rotates a direction by the matrix, ignoring translation. */
+export function transformDirection(m: Mat4, d: Vec3): Vec3 {
+  return [
+    m[0]! * d[0] + m[4]! * d[1] + m[8]! * d[2],
+    m[1]! * d[0] + m[5]! * d[1] + m[9]! * d[2],
+    m[2]! * d[0] + m[6]! * d[1] + m[10]! * d[2],
+  ];
+}

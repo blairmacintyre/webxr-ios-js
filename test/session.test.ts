@@ -227,6 +227,11 @@ describe('touch input', () => {
 
     native.frame();
 
+    expect(events).toEqual(['inputsourceschange', 'selectstart']);
+    expect(session.inputSources).toHaveLength(1);
+
+    native.frame();
+
     expect(events).toEqual(['inputsourceschange', 'selectstart', 'select', 'selectend', 'inputsourceschange']);
     expect(session.inputSources).toHaveLength(0);
   });

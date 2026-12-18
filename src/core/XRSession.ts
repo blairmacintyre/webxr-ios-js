@@ -5,6 +5,14 @@ import { XRInputSourceArray, type XRInputSource } from '../input/XRInputSource';
 import { Presentation } from '../layers/presentation';
 import { XRWebGLLayer } from '../layers/XRWebGLLayer';
 import { fromArray, identity, perspective, type Mat4 } from '../math/mat4';
+import { AnchorManager, type XRAnchor } from '../modules/anchors';
+import {
+  HitTestManager,
+  type HitTestOptionsInit,
+  type TransientHitTestOptionsInit,
+  type XRHitTestSource,
+  type XRTransientInputHitTestSource,
+} from '../modules/hit-test';
 import {
   defineEventHandlers,
   XRInputSourceEvent,
@@ -54,6 +62,10 @@ export class XRSession extends EventTarget {
   readonly mode: 'inline' | 'immersive-ar';
   /** @internal */
   ended = false;
+  /** @internal */
+  readonly hitTestManager: HitTestManager;
+  /** @internal */
+  readonly anchorManager: AnchorManager;
 
   declare onend: ((event: XRSessionEvent) => void) | null;
   declare onvisibilitychange: ((event: XRSessionEvent) => void) | null;
@@ -97,6 +109,8 @@ export class XRSession extends EventTarget {
     const immersive = options.mode === 'immersive-ar';
     this.environmentBlendMode = immersive ? 'alpha-blend' : 'opaque';
     this.overlayRoot = immersive && this.enabledFeatures.includes('dom-overlay') ? options.domOverlayRoot : null;
+    this.hitTestManager = new HitTestManager(this, immersive ? options.bridge : null);
+    this.anchorManager = new AnchorManager(this, immersive ? options.bridge : null);
     if (immersive) {
       if (!options.bridge) throw new DOMException('Immersive sessions need the native bridge', 'NotSupportedError');
       const bridge = options.bridge;
@@ -168,6 +182,19 @@ export class XRSession extends EventTarget {
     return Promise.resolve(space);
   }
 
+  requestHitTestSource(options: HitTestOptionsInit): Promise<XRHitTestSource> {
+    return this.hitTestManager.request(options);
+  }
+
+  requestHitTestSourceForTransientInput(options: TransientHitTestOptionsInit): Promise<XRTransientInputHitTestSource> {
+    return this.hitTestManager.requestForTransientInput(options);
+  }
+
+  /** @internal */
+  createAnchorInLocal(transform: Mat4): Promise<XRAnchor> {
+    return this.anchorManager.create(transform);
+  }
+
   requestAnimationFrame(callback: FrameCallback): number {
     if (this.ended) return 0;
     if (typeof callback !== 'function') throw new TypeError('callback must be a function');
@@ -201,6 +228,8 @@ export class XRSession extends EventTarget {
         projection: fromArray(message.projection),
         floorY: this.floorY ?? 0,
         emulatedPosition: message.tracking !== 'normal',
+        hitTests: new Map(Object.entries(message.hitTests ?? {}).map(([id, hits]) => [Number(id), hits.map(fromArray)])),
+        anchors: new Map((message.anchors ?? []).map((anchor) => [anchor.id, fromArray(anchor.transform)])),
       },
       message.timestamp,
     );
@@ -234,6 +263,7 @@ export class XRSession extends EventTarget {
     frame.active = true;
     try {
       this.dispatchInput(frame);
+      this.hitTestManager.update(state, this.sources);
       if (this.visibility !== 'hidden') this.runCallbacks(frame, now);
     } finally {
       frame.active = false;
@@ -289,7 +319,15 @@ export class XRSession extends EventTarget {
       const fov = this.currentRenderState.inlineVerticalFieldOfView ?? Math.PI / 2;
       const { depthNear, depthFar } = this.currentRenderState;
       this.runFrame(
-        { timestamp: 0, viewer: identity(), projection: perspective(fov, aspect, depthNear, depthFar), floorY: 0, emulatedPosition: false },
+        {
+          timestamp: 0,
+          viewer: identity(),
+          projection: perspective(fov, aspect, depthNear, depthFar),
+          floorY: 0,
+          emulatedPosition: false,
+          hitTests: new Map(),
+          anchors: new Map(),
+        },
         0,
       );
     });
@@ -342,6 +380,8 @@ export class XRSession extends EventTarget {
     if (notifyNative && this.mode === 'immersive-ar') this.options.bridge?.post('endSession');
     for (const unsubscribe of this.unsubscribers.splice(0)) unsubscribe();
     this.touchInput?.stop();
+    this.hitTestManager.clear();
+    this.anchorManager.clear();
     this.presentation?.end();
     if (this.inlineFrameRequest !== null) this.win.cancelAnimationFrame(this.inlineFrameRequest);
     this.callbacks.clear();
