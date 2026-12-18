@@ -175,6 +175,21 @@ describe('XRWebGLLayer', () => {
     expect(document.documentElement.classList.contains(SESSION_CLASS)).toBe(false);
   });
 
+  it('blocks text selection and the long-press menu except in form fields', async () => {
+    const session = await startSession();
+    const text = document.createElement('p');
+    const field = document.createElement('input');
+    document.body.append(text, field);
+    const select = (target: Element) => target.dispatchEvent(new Event('selectstart', { bubbles: true, cancelable: true }));
+
+    expect(select(text)).toBe(false);
+    expect(select(field)).toBe(true);
+    expect(text.dispatchEvent(new Event('contextmenu', { bubbles: true, cancelable: true }))).toBe(false);
+
+    await session.end();
+    expect(select(text)).toBe(true);
+  });
+
   it('gives a viewport covering the framebuffer', async () => {
     const session = await startSession();
     const local = await session.requestReferenceSpace('local');

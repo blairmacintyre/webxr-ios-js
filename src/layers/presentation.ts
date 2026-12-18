@@ -5,6 +5,7 @@
 export const SESSION_CLASS = 'webxr-ios-session';
 export const VISIBLE_CLASS = 'webxr-ios-visible';
 const LAYER_Z = '2147483646';
+const EDITABLE = 'input, textarea, [contenteditable], [contenteditable] *';
 const OVERLAY_Z = '2147483647';
 
 // Pinch and double-tap zoom, text selection and long-press callouts are off for the session; the overlay can
@@ -15,7 +16,7 @@ html.${SESSION_CLASS}, html.${SESSION_CLASS} body {
   touch-action: pan-x pan-y !important;
   overscroll-behavior: none !important;
 }
-html.${SESSION_CLASS} body, html.${SESSION_CLASS} canvas.${VISIBLE_CLASS} {
+html.${SESSION_CLASS} body, html.${SESSION_CLASS} body *:not(${EDITABLE}) {
   -webkit-user-select: none !important;
   user-select: none !important;
   -webkit-touch-callout: none !important;
@@ -23,6 +24,13 @@ html.${SESSION_CLASS} body, html.${SESSION_CLASS} canvas.${VISIBLE_CLASS} {
 html.${SESSION_CLASS} body *:not(.${VISIBLE_CLASS}, .${VISIBLE_CLASS} *) { visibility: hidden !important; }
 html.${SESSION_CLASS} .${VISIBLE_CLASS} { visibility: visible !important; }
 `;
+
+/** Text selection and the long-press menu would cover the AR view; form fields in the overlay keep them. */
+function blockUnlessEditable(event: Event): void {
+  const target = event.target;
+  if (target instanceof Element && target.closest(EDITABLE)) return;
+  event.preventDefault();
+}
 
 interface SavedElement {
   element: HTMLElement;
@@ -42,6 +50,9 @@ export class Presentation {
     this.styleElement.textContent = STYLE;
     (this.doc.head ?? this.doc.documentElement).appendChild(this.styleElement);
     this.doc.documentElement.classList.add(SESSION_CLASS);
+    this.doc.addEventListener('selectstart', blockUnlessEditable, true);
+    this.doc.addEventListener('contextmenu', blockUnlessEditable, true);
+    this.doc.getSelection()?.removeAllRanges();
   }
 
   /** Makes `canvas` cover the viewport; null restores the previous one. */
@@ -61,6 +72,8 @@ export class Presentation {
     this.showCanvas(null);
     this.showOverlay(null);
     this.doc.documentElement.classList.remove(SESSION_CLASS);
+    this.doc.removeEventListener('selectstart', blockUnlessEditable, true);
+    this.doc.removeEventListener('contextmenu', blockUnlessEditable, true);
     this.styleElement?.remove();
     this.styleElement = null;
   }
