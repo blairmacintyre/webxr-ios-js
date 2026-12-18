@@ -35,7 +35,11 @@ export interface FrameMessage {
   light?: LightData;
   depth?: DepthData;
   camera?: CameraImageData;
+  /** ARKit's world mapping status, in sessions with `webxr-ios-world-map`. */
+  worldMapping?: WorldMappingStatus;
 }
+
+export type WorldMappingStatus = 'not-available' | 'limited' | 'extending' | 'mapped';
 
 /**
  * The camera image behind the view, for `camera-access`: base64 of a JPEG already cropped and rotated to the
@@ -87,6 +91,22 @@ export interface CreateAnchorResult {
   anchorId: string;
 }
 
+export interface GetWorldMapResult {
+  /** Base64 of the archived ARKit world map. */
+  data: string;
+  /** Persistent anchor handles saved in the map. */
+  anchors: string[];
+}
+
+export interface LoadWorldMapResult {
+  /** Persistent anchor handles restored from the map. */
+  anchors: string[];
+}
+
+export interface PersistAnchorResult {
+  handle: string;
+}
+
 export interface ReplyMessage {
   type: 'reply';
   id: number;
@@ -134,4 +154,9 @@ export type PageMessageType =
   | 'cancelHitTestSource'
   | 'createAnchor'
   | 'deleteAnchor'
-  | 'setFeatureOptions';
+  | 'setFeatureOptions'
+  | 'getWorldMap'
+  | 'loadWorldMap'
+  | 'persistAnchor'
+  | 'restoreAnchor'
+  | 'deletePersistentAnchor';

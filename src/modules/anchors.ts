@@ -1,5 +1,5 @@
 import type { Bridge } from '../bridge/bridge';
-import type { CreateAnchorResult } from '../bridge/protocol';
+import type { CreateAnchorResult, PersistAnchorResult } from '../bridge/protocol';
 import { XRDerivedSpace, type XRSpace } from '../core/spaces';
 import type { FrameState } from '../core/XRFrame';
 import type { XRSession } from '../core/XRSession';
@@ -26,6 +26,14 @@ export class XRAnchor {
     this.deleted = true;
     this.manager.remove(this);
   }
+
+  /**
+   * Keeps the anchor in world maps saved from now on and returns its handle. After loading such a map in a later
+   * session, `XRSession.restorePersistentAnchor(handle)` tracks it again. Needs `webxr-ios-world-map`.
+   */
+  requestPersistentHandle(): Promise<string> {
+    return this.manager.persist(this);
+  }
 }
 
 /** The anchors tracked in a frame. */
@@ -34,6 +42,8 @@ export class XRAnchorSet extends Set<XRAnchor> {}
 /** Creates and deletes a session's anchors through native. */
 export class AnchorManager {
   private readonly anchors = new Map<string, XRAnchor>();
+  /** Persistent anchor handles in the session: requested this session, or restored from a loaded map. */
+  readonly persistentHandles = new Set<string>();
 
   constructor(
     private readonly session: XRSession,
@@ -50,6 +60,37 @@ export class AnchorManager {
     const anchor = new XRAnchor(this.session, anchorId, this);
     this.anchors.set(anchorId, anchor);
     return anchor;
+  }
+
+  async persist(anchor: XRAnchor): Promise<string> {
+    const bridge = this.session.worldMapManager.check();
+    if (anchor.deleted) throw new DOMException('The anchor has been deleted', 'InvalidStateError');
+    const { handle } = await bridge.request<PersistAnchorResult>('persistAnchor', { anchorId: anchor.id });
+    this.persistentHandles.add(handle);
+    return handle;
+  }
+
+  async restore(handle: string): Promise<XRAnchor> {
+    const bridge = this.session.worldMapManager.check();
+    const { anchorId } = await bridge.request<CreateAnchorResult>('restoreAnchor', { handle: String(handle) });
+    if (this.session.ended) throw new DOMException('The session has ended', 'InvalidStateError');
+    const anchor = new XRAnchor(this.session, anchorId, this);
+    this.anchors.set(anchorId, anchor);
+    return anchor;
+  }
+
+  async deletePersistent(handle: string): Promise<void> {
+    const bridge = this.session.worldMapManager.check();
+    await bridge.request('deletePersistentAnchor', { handle: String(handle) });
+    this.persistentHandles.delete(String(handle));
+  }
+
+  /** A world map was loaded: every anchor from before is gone, and the map's persistent anchors can be restored. */
+  replaceWithMap(handles: string[]): void {
+    for (const anchor of this.anchors.values()) anchor.deleted = true;
+    this.anchors.clear();
+    this.persistentHandles.clear();
+    for (const handle of handles) this.persistentHandles.add(handle);
   }
 
   /** @internal */
@@ -69,5 +110,6 @@ export class AnchorManager {
   clear(): void {
     for (const anchor of this.anchors.values()) anchor.deleted = true;
     this.anchors.clear();
+    this.persistentHandles.clear();
   }
 }

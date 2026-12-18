@@ -1,5 +1,5 @@
 import { install } from '../src/index';
-import type { CameraImageData, DepthData, LightData, NativeMessage, PlaneChanges } from '../src/bridge/protocol';
+import type { CameraImageData, DepthData, LightData, NativeMessage, PlaneChanges, WorldMappingStatus } from '../src/bridge/protocol';
 import type { XRSystem } from '../src/core/XRSystem';
 
 export interface PostedMessage {
@@ -30,6 +30,9 @@ export class FakeNative {
   enabledFeatures: string[] | null = null;
   denySession: { name: string; message: string } | null = null;
   private anchorCount = 0;
+  /** What `getWorldMap` returns, base64, and the handles `loadWorldMap` restores. */
+  worldMapData = 'AAEC';
+  persistentHandles: string[] = [];
   readonly system: XRSystem;
 
   constructor() {
@@ -70,6 +73,7 @@ export class FakeNative {
       light?: LightData;
       depth?: DepthData;
       camera?: CameraImageData;
+      worldMapping?: WorldMappingStatus;
     } = {},
   ): void {
     const width = options.width ?? 400;
@@ -88,6 +92,7 @@ export class FakeNative {
       ...(options.light ? { light: options.light } : {}),
       ...(options.depth ? { depth: options.depth } : {}),
       ...(options.camera ? { camera: options.camera } : {}),
+      ...(options.worldMapping ? { worldMapping: options.worldMapping } : {}),
     });
   }
 
@@ -98,8 +103,16 @@ export class FakeNative {
     queueMicrotask(() => {
       if (message.type === 'hello') {
         this.push({ type: 'reply', id, ok: true, result: { version: 2, features: [], device: { screen: { width: 400, height: 800, scale: 3 } } } });
-      } else if (message.type === 'createAnchor') {
+      } else if (message.type === 'createAnchor' || message.type === 'restoreAnchor') {
         this.push({ type: 'reply', id, ok: true, result: { anchorId: `anchor-${++this.anchorCount}` } });
+      } else if (message.type === 'getWorldMap') {
+        this.push({ type: 'reply', id, ok: true, result: { data: this.worldMapData, anchors: this.persistentHandles } });
+      } else if (message.type === 'loadWorldMap') {
+        this.push({ type: 'reply', id, ok: true, result: { anchors: this.persistentHandles } });
+      } else if (message.type === 'persistAnchor') {
+        this.push({ type: 'reply', id, ok: true, result: { handle: `handle-for-${message.anchorId as string}` } });
+      } else if (message.type === 'deletePersistentAnchor') {
+        this.push({ type: 'reply', id, ok: true, result: {} });
       } else if (message.type === 'requestSession') {
         if (this.denySession) {
           this.push({ type: 'reply', id, ok: false, error: this.denySession });

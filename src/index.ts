@@ -16,6 +16,7 @@ import { XRSystem } from './core/XRSystem';
 import { XRInputSource, XRInputSourceArray } from './input/XRInputSource';
 import { XRWebGLLayer } from './layers/XRWebGLLayer';
 import { XRAnchor, XRAnchorSet } from './modules/anchors';
+import { XRWorldMap } from './modules/world-map';
 import { XRCamera, XRWebGLBinding } from './modules/camera';
 import { XRCPUDepthInformation, XRDepthInformation } from './modules/depth';
 import { XRLightEstimate, XRLightProbe } from './modules/lighting';
@@ -57,6 +58,7 @@ const globals = {
   XRTransientInputHitTestResult,
   XRAnchor,
   XRAnchorSet,
+  XRWorldMap,
   XRPlane,
   XRPlaneSet,
   XRLightProbe,

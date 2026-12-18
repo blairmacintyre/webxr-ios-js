@@ -10,6 +10,8 @@ import { decodeCameraImage, type CameraImage } from '../modules/camera';
 import { DepthManager, type DepthConfiguration, type XRDepthDataFormat, type XRDepthUsage } from '../modules/depth';
 import { XRLightProbe, type XRReflectionFormat } from '../modules/lighting';
 import { PlaneManager } from '../modules/planes';
+import { WorldMapManager, type XRWorldMap } from '../modules/world-map';
+import type { WorldMappingStatus } from '../bridge/protocol';
 import {
   HitTestManager,
   type HitTestOptionsInit,
@@ -74,6 +76,8 @@ export class XRSession extends EventTarget {
   /** @internal */
   readonly anchorManager: AnchorManager;
   /** @internal */
+  readonly worldMapManager: WorldMapManager;
+  /** @internal */
   readonly planeManager: PlaneManager;
   /** @internal */
   readonly depthManager: DepthManager;
@@ -124,6 +128,7 @@ export class XRSession extends EventTarget {
     this.overlayRoot = immersive && this.enabledFeatures.includes('dom-overlay') ? options.domOverlayRoot : null;
     this.hitTestManager = new HitTestManager(this, immersive ? options.bridge : null);
     this.anchorManager = new AnchorManager(this, immersive ? options.bridge : null);
+    this.worldMapManager = new WorldMapManager(this, immersive ? options.bridge : null);
     this.planeManager = new PlaneManager(this);
     const depth = immersive && this.enabledFeatures.includes('depth-sensing') ? options.depth ?? null : null;
     this.depthManager = new DepthManager(immersive ? options.bridge : null, depth);
@@ -229,6 +234,41 @@ export class XRSession extends EventTarget {
     return this.anchorManager.create(transform);
   }
 
+  // MARK: - World maps (webxr-ios-world-map)
+
+  /** How much of the room ARKit has mapped; a map can be saved once this is `extending` or `mapped`. */
+  get worldMappingStatus(): WorldMappingStatus {
+    return this.worldMapManager.status;
+  }
+
+  get persistentAnchors(): readonly string[] {
+    return Object.freeze([...this.anchorManager.persistentHandles]);
+  }
+
+  /** Saves ARKit's map of the room, with the persistent anchors in it. */
+  getWorldMap(): Promise<XRWorldMap> {
+    return this.worldMapManager.get();
+  }
+
+  /**
+   * Restarts tracking from a saved map. Anchors from before are deleted; once ARKit recognizes the room, the
+   * reference spaces fire `reset` and the map's persistent anchors can be restored.
+   */
+  async loadWorldMap(map: XRWorldMap | ArrayBuffer | ArrayBufferView): Promise<void> {
+    const handles = await this.worldMapManager.load(map);
+    if (this.ended) return;
+    this.anchorManager.replaceWithMap(handles);
+    this.resetSpaces(null);
+  }
+
+  restorePersistentAnchor(uuid: string): Promise<XRAnchor> {
+    return this.anchorManager.restore(uuid);
+  }
+
+  deletePersistentAnchor(uuid: string): Promise<void> {
+    return this.anchorManager.deletePersistent(uuid);
+  }
+
   requestAnimationFrame(callback: FrameCallback): number {
     if (this.ended) return 0;
     if (typeof callback !== 'function') throw new TypeError('callback must be a function');
@@ -276,6 +316,7 @@ export class XRSession extends EventTarget {
     this.viewportPoints = message.viewport;
     const viewer = fromArray(message.viewer);
     this.updateFloor(message.floor ?? null, viewer);
+    if (message.worldMapping) this.worldMapManager.status = message.worldMapping;
     this.depthManager.frameDidStart();
     const planes = this.enabledFeatures.includes('plane-detection')
       ? this.planeManager.apply(message.planes, this.win.performance.now())

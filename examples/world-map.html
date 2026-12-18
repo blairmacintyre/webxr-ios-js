@@ -1,0 +1,205 @@
+<!doctype html>
+<html>
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <title>World maps</title>
+    <style>
+      body { font: 16px -apple-system, sans-serif; margin: 2em; }
+      button { font-size: 1.1em; padding: 0.5em 1em; }
+      #overlay { display: none; }
+      #overlay.active { display: block; position: fixed; inset: 0; pointer-events: none; }
+      #controls { position: absolute; left: 0; right: 0; bottom: 2.5em; display: flex; gap: 0.5em;
+        justify-content: center; pointer-events: auto; }
+      #readout { position: absolute; left: 0; right: 0; top: 3em; text-align: center; color: white;
+        font-size: 1.2em; text-shadow: 0 0 6px black; white-space: pre-line; }
+    </style>
+  </head>
+  <body>
+    <h1>World maps</h1>
+    <p>Tap to place cubes. Each cube is a persistent anchor. "Save" stores ARKit's map of the room in this page's
+      local storage; later, in a new session in the same room, "Load" restores the map, and the cubes reappear where
+      they were once ARKit recognizes the room.</p>
+    <button id="start">Start AR</button>
+    <p id="status"></p>
+    <div id="overlay">
+      <div id="readout"></div>
+      <div id="controls">
+        <button id="save">Save</button>
+        <button id="load">Load</button>
+        <button id="clear">Clear</button>
+      </div>
+    </div>
+    <script>
+      const STORAGE_KEY = 'webxr-ios-world-map-example';
+      const status = document.getElementById('status');
+      const overlay = document.getElementById('overlay');
+      const readout = document.getElementById('readout');
+      let message = '';
+
+      const VERTEX = `
+        attribute vec3 position;
+        attribute vec3 normal;
+        uniform mat4 projection, view, model;
+        varying float shade;
+        void main() {
+          shade = 0.5 + 0.5 * max(dot(normalize(mat3(model) * normal), normalize(vec3(0.3, 1.0, 0.5))), 0.0);
+          gl_Position = projection * view * model * vec4(position * 0.05, 1.0);
+        }`;
+      const FRAGMENT = `
+        precision mediump float;
+        uniform vec3 color;
+        varying float shade;
+        void main() { gl_FragColor = vec4(color * shade, 1.0); }`;
+
+      function compile(gl, type, source) {
+        const shader = gl.createShader(type);
+        gl.shaderSource(shader, source);
+        gl.compileShader(shader);
+        if (!gl.getShaderParameter(shader, gl.COMPILE_STATUS)) throw new Error(gl.getShaderInfoLog(shader));
+        return shader;
+      }
+
+      function cube() {
+        const faces = [[1, 0, 0], [-1, 0, 0], [0, 1, 0], [0, -1, 0], [0, 0, 1], [0, 0, -1]];
+        const data = [];
+        for (const n of faces) {
+          const [u, v] = n[0] ? [[0, 1, 0], [0, 0, 1]] : n[1] ? [[0, 0, 1], [1, 0, 0]] : [[1, 0, 0], [0, 1, 0]];
+          const corner = (a, b) => n.map((c, i) => c + a * u[i] + b * v[i]);
+          for (const [a, b] of [[-1, -1], [1, -1], [1, 1], [-1, -1], [1, 1], [-1, 1]]) data.push(...corner(a, b), ...n);
+        }
+        return new Float32Array(data);
+      }
+
+      function toBase64(buffer) {
+        const bytes = new Uint8Array(buffer);
+        let binary = '';
+        for (let i = 0; i < bytes.length; i += 0x8000) binary += String.fromCharCode(...bytes.subarray(i, i + 0x8000));
+        return btoa(binary);
+      }
+
+      function fromBase64(text) {
+        const binary = atob(text);
+        const bytes = new Uint8Array(binary.length);
+        for (let i = 0; i < binary.length; i++) bytes[i] = binary.charCodeAt(i);
+        return bytes;
+      }
+
+      async function start() {
+        const session = await navigator.xr.requestSession('immersive-ar', {
+          requiredFeatures: ['anchors', 'webxr-ios-world-map'],
+          optionalFeatures: ['dom-overlay'],
+          domOverlay: { root: overlay },
+        });
+        overlay.classList.add('active');
+        session.addEventListener('end', () => overlay.classList.remove('active'));
+        try {
+          await setUp(session);
+        } catch (error) {
+          session.end();
+          throw error;
+        }
+      }
+
+      async function setUp(session) {
+        const canvas = document.createElement('canvas');
+        const gl = canvas.getContext('webgl', { xrCompatible: true });
+        const program = gl.createProgram();
+        gl.attachShader(program, compile(gl, gl.VERTEX_SHADER, VERTEX));
+        gl.attachShader(program, compile(gl, gl.FRAGMENT_SHADER, FRAGMENT));
+        gl.linkProgram(program);
+        const buffer = gl.createBuffer();
+        gl.bindBuffer(gl.ARRAY_BUFFER, buffer);
+        gl.bufferData(gl.ARRAY_BUFFER, cube(), gl.STATIC_DRAW);
+        const location = (name) => gl.getUniformLocation(program, name);
+
+        session.updateRenderState({ baseLayer: new XRWebGLLayer(session, gl) });
+        const space = await session.requestReferenceSpace('local');
+        let anchors = [];
+        let pendingTap = false;
+
+        for (const button of document.querySelectorAll('#controls button')) {
+          button.addEventListener('beforexrselect', (event) => event.preventDefault());
+        }
+        session.addEventListener('select', () => { pendingTap = true; });
+
+        document.getElementById('save').onclick = async () => {
+          try {
+            const map = await session.getWorldMap();
+            localStorage.setItem(STORAGE_KEY, JSON.stringify({ data: toBase64(map.data), anchors: map.anchors }));
+            message = `Saved ${(map.data.byteLength / 1024).toFixed(0)} KB, ${map.anchors.length} anchors`;
+          } catch (error) {
+            message = `Save failed: ${error.message}`;
+          }
+        };
+        document.getElementById('load').onclick = async () => {
+          const saved = JSON.parse(localStorage.getItem(STORAGE_KEY) || 'null');
+          if (!saved) { message = 'Nothing saved yet'; return; }
+          try {
+            await session.loadWorldMap(fromBase64(saved.data));
+            anchors = [];
+            for (const handle of session.persistentAnchors) anchors.push(await session.restorePersistentAnchor(handle));
+            message = `Loaded; ${anchors.length} anchors. Look around the room until they reappear.`;
+          } catch (error) {
+            message = `Load failed: ${error.message}`;
+          }
+        };
+        document.getElementById('clear').onclick = async () => {
+          for (const handle of session.persistentAnchors) await session.deletePersistentAnchor(handle);
+          for (const anchor of anchors) anchor.delete();
+          anchors = [];
+          message = 'Cleared';
+        };
+
+        session.requestAnimationFrame(function onFrame(time, frame) {
+          session.requestAnimationFrame(onFrame);
+          const pose = frame.getViewerPose(space);
+          if (!pose) return;
+          if (pendingTap) {
+            pendingTap = false;
+            const inFront = new XRRigidTransform({ z: -0.4 });
+            const m = pose.transform.matrix, o = inFront.position;
+            const position = { x: m[12] + m[8] * o.z, y: m[13] + m[9] * o.z, z: m[14] + m[10] * o.z };
+            frame.createAnchor(new XRRigidTransform(position, pose.transform.orientation), space)
+              .then(async (anchor) => { anchors.push(anchor); await anchor.requestPersistentHandle(); })
+              .catch((error) => { message = `Anchor failed: ${error.message}`; });
+          }
+          const layer = session.renderState.baseLayer;
+          gl.bindFramebuffer(gl.FRAMEBUFFER, layer.framebuffer);
+          gl.clearColor(0, 0, 0, 0);
+          gl.clear(gl.COLOR_BUFFER_BIT | gl.DEPTH_BUFFER_BIT);
+          gl.enable(gl.DEPTH_TEST);
+          gl.useProgram(program);
+          gl.bindBuffer(gl.ARRAY_BUFFER, buffer);
+          const position = gl.getAttribLocation(program, 'position');
+          const normal = gl.getAttribLocation(program, 'normal');
+          gl.enableVertexAttribArray(position);
+          gl.enableVertexAttribArray(normal);
+          gl.vertexAttribPointer(position, 3, gl.FLOAT, false, 24, 0);
+          gl.vertexAttribPointer(normal, 3, gl.FLOAT, false, 24, 12);
+          let visible = 0;
+          for (const view of pose.views) {
+            const viewport = layer.getViewport(view);
+            gl.viewport(viewport.x, viewport.y, viewport.width, viewport.height);
+            gl.uniformMatrix4fv(location('projection'), false, view.projectionMatrix);
+            gl.uniformMatrix4fv(location('view'), false, view.transform.inverse.matrix);
+            anchors.forEach((anchor, index) => {
+              if (!frame.trackedAnchors.has(anchor)) return;
+              const anchorPose = frame.getPose(anchor.anchorSpace, space);
+              if (!anchorPose) return;
+              visible++;
+              gl.uniformMatrix4fv(location('model'), false, anchorPose.transform.matrix);
+              gl.uniform3fv(location('color'), [[1, 0.4, 0.2], [0.2, 0.8, 0.4], [0.3, 0.5, 1]][index % 3]);
+              gl.drawArrays(gl.TRIANGLES, 0, 36);
+            });
+          }
+          readout.textContent = `Mapping: ${session.worldMappingStatus}\n${visible}/${anchors.length} anchors visible\n${message}`;
+        });
+      }
+
+      document.getElementById('start').onclick = () => {
+        start().catch((error) => { status.textContent = `${error.name}: ${error.message}`; });
+      };
+    </script>
+  </body>
+</html>

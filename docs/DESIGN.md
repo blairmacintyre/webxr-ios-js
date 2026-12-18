@@ -73,12 +73,17 @@ JS → native:
 | `createAnchor` | `{transform}` or `{planeId, transform}` | `{anchorId}` |
 | `deleteAnchor` | `{anchorId}` | |
 | `setFeatureOptions` | `{depth: bool}`: whether frames should carry depth (sent while the page reads it) | |
+| `getWorldMap` | | `{data, anchors}`: base64 of the archived `ARWorldMap`, and the persistent anchor handles in it |
+| `loadWorldMap` | `{data}` | `{anchors}`: the persistent anchor handles restored |
+| `persistAnchor` | `{anchorId}` | `{handle}` (the ARKit anchor's identifier) |
+| `restoreAnchor` | `{handle}` | `{anchorId}` |
+| `deletePersistentAnchor` | `{handle}` | |
 
 Native → JS:
 
 | type | body |
 |---|---|
-| `frame` | `{timestamp, viewer: transform, projection, viewport: {width, height}, tracking, anchors?, planes?, hitTests?, light?, depth?, camera?}` |
+| `frame` | `{timestamp, viewer: transform, projection, viewport: {width, height}, tracking, anchors?, planes?, hitTests?, light?, depth?, camera?, worldMapping?}` |
 | `visibility` | `{state: "visible" \| "hidden"}` (app background, interruptions) |
 | `reset` | `{transform?}` (origin moved) |
 | `sessionEnded` | `{reason: "user" \| "navigation" \| "error"}` |
@@ -103,8 +108,19 @@ Permissions: `requestSession` triggers the app's prompt. Features are granted pe
 | `camera-access` (`XRWebGLBinding.getCameraImage`) | `XRVideoFrame` / CV data | step 4: needs camera-access permission |
 | image tracking (Chrome's draft) | image anchors | later |
 | mesh detection (LiDAR) | none | later |
-| world map save/load | `getWorldMap` / `setWorldMap` | later, as a vendor extension if kept |
+| world map save/load | `getWorldMap` / `setWorldMap` | custom feature `webxr-ios-world-map` (below) |
 | face tracking (front camera) | `XRFaceMesh` | later, as a custom extension: optional feature `webxr-ios-face-tracking`, faces on `XRFrame.trackedFaces` with pose, mesh and blend shapes |
+
+## World maps (`webxr-ios-world-map`)
+
+A custom feature, requested in `optionalFeatures` or `requiredFeatures`. It needs world sensing plus its own "room maps" permission, since a map is a detailed record of the room. The page owns the maps: it saves them where it likes (IndexedDB, or a server to share between devices) and hands them back later.
+
+- `session.worldMappingStatus`: `"not-available"`, `"limited"`, `"extending"` or `"mapped"` (ARKit's `worldMappingStatus`). A map can be saved once it is `extending` or `mapped`.
+- `session.getWorldMap()` resolves to an `XRWorldMap` `{data: ArrayBuffer, anchors: string[]}`.
+- `session.loadWorldMap(map | ArrayBuffer | typed array)` restarts tracking from the map. Earlier anchors are deleted and the reference spaces fire `reset`; once ARKit recognizes the room, poses line up with the session the map came from.
+- Persistent anchors use the anchors module's persistence API (as in Meta's browser), backed by the map rather than browser storage: `anchor.requestPersistentHandle()` keeps an anchor in maps saved from then on and returns its handle; after `loadWorldMap`, `session.persistentAnchors` lists the map's handles and `session.restorePersistentAnchor(handle)` tracks one again; `session.deletePersistentAnchor(handle)` removes it from later maps. `anchor.delete()` on a persistent anchor only stops tracking it.
+
+`examples/world-map.html` places persistent cubes and saves and loads the map in local storage.
 
 ## Testing
 
