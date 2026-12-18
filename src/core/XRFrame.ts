@@ -7,6 +7,7 @@ import { XRCamera, type CameraImage } from '../modules/camera';
 import type { XRCPUDepthInformation } from '../modules/depth';
 import { XRLightEstimate, XRLightProbe } from '../modules/lighting';
 import type { XRPlaneSet } from '../modules/planes';
+import { FACE_TRACKING_FEATURE, type FacePoses, type XRFaceSet } from '../modules/faces';
 import type {
   XRHitTestResult,
   XRHitTestSource,
@@ -37,6 +38,8 @@ export interface FrameState {
   light: LightData | null;
   depth: DepthData | null;
   camera: CameraImage | null;
+  /** Tracked faces by ID, in `local` coordinates. */
+  faces: Map<string, FacePoses>;
 }
 
 export class XRFrame {
@@ -49,6 +52,7 @@ export class XRFrame {
   /** @internal */
   animationFrame = false;
   private planeSet: XRPlaneSet | null = null;
+  private faceSet: XRFaceSet | null = null;
   private cameraObject: XRCamera | null = null;
 
   /** @internal */
@@ -97,6 +101,14 @@ export class XRFrame {
     this.checkActive();
     this.planeSet ??= this.session.planeManager.detected(this.state);
     return this.planeSet;
+  }
+
+  /** Undefined unless the session enabled `webxr-ios-face-tracking`. */
+  get trackedFaces(): XRFaceSet | undefined {
+    if (!this.session.enabledFeatures.includes(FACE_TRACKING_FEATURE)) return undefined;
+    this.checkActive();
+    this.faceSet ??= this.session.faceManager.tracked(this.state);
+    return this.faceSet;
   }
 
   getLightEstimate(lightProbe: XRLightProbe): XRLightEstimate | null {

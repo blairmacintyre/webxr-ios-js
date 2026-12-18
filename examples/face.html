@@ -1,0 +1,170 @@
+<!doctype html>
+<html>
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <title>Face tracking</title>
+    <style>
+      body { font: 16px -apple-system, sans-serif; margin: 2em; }
+      button { font-size: 1.2em; padding: 0.5em 1em; }
+      #overlay { display: none; }
+      #overlay.active { display: block; position: fixed; inset: 0; pointer-events: none; }
+      #readout { position: absolute; left: 0; right: 0; bottom: 3em; text-align: center; color: white;
+        font-size: 1.3em; text-shadow: 0 0 6px black; white-space: pre-line; }
+    </style>
+  </head>
+  <body>
+    <h1>Face tracking</h1>
+    <p>Uses the front camera. Draws ARKit's face mesh over your face, with small spheres for the eyes, and shows a
+      few expression values. Needs a phone with Face ID.</p>
+    <button id="start">Start AR</button>
+    <p id="status"></p>
+    <div id="overlay"><div id="readout"></div></div>
+    <script>
+      const status = document.getElementById('status');
+      const overlay = document.getElementById('overlay');
+      const readout = document.getElementById('readout');
+
+      const VERTEX = `
+        attribute vec3 position;
+        uniform mat4 projection, view, model;
+        uniform float scale;
+        varying vec3 local;
+        void main() {
+          local = position;
+          gl_Position = projection * view * model * vec4(position * scale, 1.0);
+        }`;
+      const FRAGMENT = `
+        precision mediump float;
+        uniform vec4 color;
+        varying vec3 local;
+        void main() {
+          float grid = step(0.9, fract(local.x * 200.0)) + step(0.9, fract(local.y * 200.0));
+          gl_FragColor = vec4(color.rgb * (0.6 + 0.4 * min(grid, 1.0)), color.a);
+        }`;
+
+      function compile(gl, type, source) {
+        const shader = gl.createShader(type);
+        gl.shaderSource(shader, source);
+        gl.compileShader(shader);
+        if (!gl.getShaderParameter(shader, gl.COMPILE_STATUS)) throw new Error(gl.getShaderInfoLog(shader));
+        return shader;
+      }
+
+      function sphere() {
+        const data = [];
+        const point = (lat, lon) => [Math.cos(lat) * Math.cos(lon), Math.sin(lat), Math.cos(lat) * Math.sin(lon)];
+        const n = 12;
+        for (let i = 0; i < n; i++) {
+          for (let j = 0; j < n * 2; j++) {
+            const [a, b] = [-Math.PI / 2 + (Math.PI * i) / n, -Math.PI / 2 + (Math.PI * (i + 1)) / n];
+            const [c, d] = [(Math.PI * j) / n, (Math.PI * (j + 1)) / n];
+            data.push(...point(a, c), ...point(b, c), ...point(b, d), ...point(a, c), ...point(b, d), ...point(a, d));
+          }
+        }
+        return new Float32Array(data);
+      }
+
+      async function start() {
+        const session = await navigator.xr.requestSession('immersive-ar', {
+          requiredFeatures: ['webxr-ios-face-tracking'],
+          optionalFeatures: ['dom-overlay'],
+          domOverlay: { root: overlay },
+        });
+        overlay.classList.add('active');
+        session.addEventListener('end', () => overlay.classList.remove('active'));
+        try {
+          await setUp(session);
+        } catch (error) {
+          session.end();
+          throw error;
+        }
+      }
+
+      async function setUp(session) {
+        const canvas = document.createElement('canvas');
+        const gl = canvas.getContext('webgl', { xrCompatible: true });
+        const program = gl.createProgram();
+        gl.attachShader(program, compile(gl, gl.VERTEX_SHADER, VERTEX));
+        gl.attachShader(program, compile(gl, gl.FRAGMENT_SHADER, FRAGMENT));
+        gl.linkProgram(program);
+        const uniform = (name) => gl.getUniformLocation(program, name);
+        const position = gl.getAttribLocation(program, 'position');
+
+        const meshBuffer = gl.createBuffer();
+        const indexBuffer = gl.createBuffer();
+        let indexCount = 0;
+        const sphereBuffer = gl.createBuffer();
+        const sphereData = sphere();
+        gl.bindBuffer(gl.ARRAY_BUFFER, sphereBuffer);
+        gl.bufferData(gl.ARRAY_BUFFER, sphereData, gl.STATIC_DRAW);
+
+        session.updateRenderState({ baseLayer: new XRWebGLLayer(session, gl) });
+        const space = await session.requestReferenceSpace('local');
+        let frames = 0, last = performance.now(), fps = 0;
+
+        session.requestAnimationFrame(function onFrame(time, frame) {
+          session.requestAnimationFrame(onFrame);
+          frames++;
+          if (time - last > 1000) { fps = (frames * 1000) / (time - last); frames = 0; last = time; }
+          const pose = frame.getViewerPose(space);
+          if (!pose) return;
+          const layer = session.renderState.baseLayer;
+          gl.bindFramebuffer(gl.FRAMEBUFFER, layer.framebuffer);
+          gl.clearColor(0, 0, 0, 0);
+          gl.clear(gl.COLOR_BUFFER_BIT | gl.DEPTH_BUFFER_BIT);
+          gl.enable(gl.DEPTH_TEST);
+          gl.enable(gl.BLEND);
+          gl.blendFunc(gl.SRC_ALPHA, gl.ONE_MINUS_SRC_ALPHA);
+          gl.useProgram(program);
+          gl.enableVertexAttribArray(position);
+
+          const faces = [...frame.trackedFaces];
+          for (const view of pose.views) {
+            const viewport = layer.getViewport(view);
+            gl.viewport(viewport.x, viewport.y, viewport.width, viewport.height);
+            gl.uniformMatrix4fv(uniform('projection'), false, view.projectionMatrix);
+            gl.uniformMatrix4fv(uniform('view'), false, view.transform.inverse.matrix);
+            for (const face of faces) {
+              const facePose = frame.getPose(face.faceSpace, space);
+              if (!facePose) continue;
+              if (indexCount !== face.indices.length) {
+                gl.bindBuffer(gl.ELEMENT_ARRAY_BUFFER, indexBuffer);
+                gl.bufferData(gl.ELEMENT_ARRAY_BUFFER, face.indices, gl.STATIC_DRAW);
+                indexCount = face.indices.length;
+              }
+              gl.bindBuffer(gl.ARRAY_BUFFER, meshBuffer);
+              gl.bufferData(gl.ARRAY_BUFFER, face.vertices, gl.DYNAMIC_DRAW);
+              gl.vertexAttribPointer(position, 3, gl.FLOAT, false, 0, 0);
+              gl.bindBuffer(gl.ELEMENT_ARRAY_BUFFER, indexBuffer);
+              gl.uniformMatrix4fv(uniform('model'), false, facePose.transform.matrix);
+              gl.uniform1f(uniform('scale'), 1);
+              gl.uniform4fv(uniform('color'), [0.2, 0.8, 1, 0.45]);
+              gl.drawElements(gl.TRIANGLES, indexCount, gl.UNSIGNED_SHORT, 0);
+
+              gl.bindBuffer(gl.ARRAY_BUFFER, sphereBuffer);
+              gl.vertexAttribPointer(position, 3, gl.FLOAT, false, 0, 0);
+              gl.uniform1f(uniform('scale'), 0.008);
+              gl.uniform4fv(uniform('color'), [1, 0.3, 0.2, 1]);
+              for (const eye of [face.leftEyeSpace, face.rightEyeSpace]) {
+                const eyePose = frame.getPose(eye, space);
+                if (!eyePose) continue;
+                gl.uniformMatrix4fv(uniform('model'), false, eyePose.transform.matrix);
+                gl.drawArrays(gl.TRIANGLES, 0, sphereData.length / 3);
+              }
+            }
+          }
+          const shape = (name) => (faces[0]?.blendShapes.get(name) ?? 0).toFixed(2);
+          readout.textContent = faces.length
+            ? `${faces.length} face(s), ${fps.toFixed(0)} fps\njawOpen ${shape('jawOpen')}  ` +
+              `blink L ${shape('eyeBlinkLeft')} R ${shape('eyeBlinkRight')}\nsmile L ${shape('mouthSmileLeft')} R ${shape('mouthSmileRight')}`
+            : `No face, ${fps.toFixed(0)} fps`;
+        });
+      }
+
+      document.getElementById('start').onclick = () => {
+        start().catch((error) => { status.textContent = `${error.name}: ${error.message}`; });
+      };
+    </script>
+  </body>
+</html>

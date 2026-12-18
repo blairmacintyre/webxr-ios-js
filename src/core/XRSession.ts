@@ -10,6 +10,7 @@ import { decodeCameraImage, type CameraImage } from '../modules/camera';
 import { DepthManager, type DepthConfiguration, type XRDepthDataFormat, type XRDepthUsage } from '../modules/depth';
 import { XRLightProbe, type XRReflectionFormat } from '../modules/lighting';
 import { PlaneManager } from '../modules/planes';
+import { FACE_TRACKING_FEATURE, FaceManager, type FacePoses } from '../modules/faces';
 import { WorldMapManager, type XRWorldMap } from '../modules/world-map';
 import type { WorldMappingStatus } from '../bridge/protocol';
 import {
@@ -78,6 +79,8 @@ export class XRSession extends EventTarget {
   /** @internal */
   readonly worldMapManager: WorldMapManager;
   /** @internal */
+  readonly faceManager: FaceManager;
+  /** @internal */
   readonly planeManager: PlaneManager;
   /** @internal */
   readonly depthManager: DepthManager;
@@ -129,6 +132,7 @@ export class XRSession extends EventTarget {
     this.hitTestManager = new HitTestManager(this, immersive ? options.bridge : null);
     this.anchorManager = new AnchorManager(this, immersive ? options.bridge : null);
     this.worldMapManager = new WorldMapManager(this, immersive ? options.bridge : null);
+    this.faceManager = new FaceManager(this);
     this.planeManager = new PlaneManager(this);
     const depth = immersive && this.enabledFeatures.includes('depth-sensing') ? options.depth ?? null : null;
     this.depthManager = new DepthManager(immersive ? options.bridge : null, depth);
@@ -334,6 +338,9 @@ export class XRSession extends EventTarget {
         light: message.light ?? null,
         depth: message.depth ?? null,
         camera,
+        faces: this.enabledFeatures.includes(FACE_TRACKING_FEATURE)
+          ? this.faceManager.apply(message.faces, this.win.performance.now())
+          : new Map<string, FacePoses>(),
       },
       message.timestamp,
     );
@@ -435,6 +442,7 @@ export class XRSession extends EventTarget {
           light: null,
           depth: null,
           camera: null,
+          faces: new Map(),
         },
         0,
       );
@@ -497,6 +505,7 @@ export class XRSession extends EventTarget {
     this.hitTestManager.clear();
     this.anchorManager.clear();
     this.planeManager.clear();
+    this.faceManager.clear();
     this.depthManager.clear();
     this.presentation?.end();
     if (this.inlineFrameRequest !== null) this.win.cancelAnimationFrame(this.inlineFrameRequest);

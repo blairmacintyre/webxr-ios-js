@@ -37,6 +37,24 @@ export interface FrameMessage {
   camera?: CameraImageData;
   /** ARKit's world mapping status, in sessions with `webxr-ios-world-map`. */
   worldMapping?: WorldMappingStatus;
+  /** Tracked faces, in sessions with `webxr-ios-face-tracking`. */
+  faces?: FaceData[];
+}
+
+export interface FaceData {
+  id: string;
+  transform: Matrix;
+  /** Base64 little-endian float x, y, z triples, in face space. */
+  vertices: string;
+  /** Base64 little-endian uint16 triangle indices; sent the first time a face is seen. */
+  indices?: string;
+  /** Base64 little-endian float u, v pairs; sent the first time a face is seen. */
+  uvs?: string;
+  blendShapes: Record<string, number>;
+  /** Eye transforms relative to the face. */
+  leftEye: Matrix;
+  rightEye: Matrix;
+  lookAt: [number, number, number];
 }
 
 export type WorldMappingStatus = 'not-available' | 'limited' | 'extending' | 'mapped';

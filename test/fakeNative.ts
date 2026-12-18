@@ -1,5 +1,5 @@
 import { install } from '../src/index';
-import type { CameraImageData, DepthData, LightData, NativeMessage, PlaneChanges, WorldMappingStatus } from '../src/bridge/protocol';
+import type { CameraImageData, DepthData, LightData, NativeMessage, PlaneChanges, WorldMappingStatus, FaceData } from '../src/bridge/protocol';
 import type { XRSystem } from '../src/core/XRSystem';
 
 export interface PostedMessage {
@@ -74,6 +74,7 @@ export class FakeNative {
       depth?: DepthData;
       camera?: CameraImageData;
       worldMapping?: WorldMappingStatus;
+      faces?: FaceData[];
     } = {},
   ): void {
     const width = options.width ?? 400;
@@ -93,6 +94,7 @@ export class FakeNative {
       ...(options.depth ? { depth: options.depth } : {}),
       ...(options.camera ? { camera: options.camera } : {}),
       ...(options.worldMapping ? { worldMapping: options.worldMapping } : {}),
+      ...(options.faces ? { faces: options.faces } : {}),
     });
   }
 

@@ -83,7 +83,7 @@ Native → JS:
 
 | type | body |
 |---|---|
-| `frame` | `{timestamp, viewer: transform, projection, viewport: {width, height}, tracking, anchors?, planes?, hitTests?, light?, depth?, camera?, worldMapping?}` |
+| `frame` | `{timestamp, viewer: transform, projection, viewport: {width, height}, tracking, anchors?, planes?, hitTests?, light?, depth?, camera?, worldMapping?, faces?}` |
 | `visibility` | `{state: "visible" \| "hidden"}` (app background, interruptions) |
 | `reset` | `{transform?}` (origin moved) |
 | `sessionEnded` | `{reason: "user" \| "navigation" \| "error"}` |
@@ -109,7 +109,7 @@ Permissions: `requestSession` triggers the app's prompt. Features are granted pe
 | image tracking (Chrome's draft) | image anchors | later |
 | mesh detection (LiDAR) | none | later |
 | world map save/load | `getWorldMap` / `setWorldMap` | custom feature `webxr-ios-world-map` (below) |
-| face tracking (front camera) | `XRFaceMesh` | later, as a custom extension: optional feature `webxr-ios-face-tracking`, faces on `XRFrame.trackedFaces` with pose, mesh and blend shapes |
+| face tracking (front camera) | `XRFaceMesh` | custom feature `webxr-ios-face-tracking` (below) |
 
 ## World maps (`webxr-ios-world-map`)
 
@@ -121,6 +121,17 @@ A custom feature, requested in `optionalFeatures` or `requiredFeatures`. It need
 - Persistent anchors use the anchors module's persistence API (as in Meta's browser), backed by the map rather than browser storage: `anchor.requestPersistentHandle()` keeps an anchor in maps saved from then on and returns its handle; after `loadWorldMap`, `session.persistentAnchors` lists the map's handles and `session.restorePersistentAnchor(handle)` tracks one again; `session.deletePersistentAnchor(handle)` removes it from later maps. `anchor.delete()` on a persistent anchor only stops tracking it.
 
 `examples/world-map.html` places persistent cubes and saves and loads the map in local storage.
+
+## Face tracking (`webxr-ios-face-tracking`)
+
+A custom feature that runs the session on the front (TrueDepth) camera with ARKit face tracking, so the page sees the user rather than the room. It needs world-sensing permission. Hit testing, anchors, plane detection, depth sensing and world maps need the rear camera's world tracking: they are dropped from `optionalFeatures`, and requiring one with face tracking fails with `NotSupportedError`. Light estimation, camera access and DOM overlay still work. Where the device supports it, ARKit also tracks device motion, so the viewer and faces have world poses.
+
+- `frame.trackedFaces`: an `XRFaceSet` of `XRFace`s (undefined without the feature). Each face keeps its identity across frames.
+- `XRFace`: `faceSpace` (centred behind the nose, +Y up, +Z out of the face), `leftEyeSpace` and `rightEyeSpace`, `vertices` (`Float32Array` of x, y, z in face space, metres; changes every frame), `indices` (`Uint16Array` triangles) and `textureCoordinates` (`Float32Array` u, v) that stay the same, `blendShapes` (a `Map` of ARKit's expression coefficients, 0 to 1, by ARKit's names such as `jawOpen`), `lookAtPoint` and `lastChangedTime`.
+
+On the wire each frame carries `faces: [{id, transform, vertices, blendShapes, leftEye, rightEye, lookAt, indices?, uvs?}]`, with the buffers as base64; `indices` and `uvs` come only the first time a face is seen.
+
+`examples/face.html` draws the face mesh and eyes and shows a few blend shapes.
 
 ## Testing
 
