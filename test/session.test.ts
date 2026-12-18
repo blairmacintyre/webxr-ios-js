@@ -175,6 +175,19 @@ describe('XRWebGLLayer', () => {
     expect(document.documentElement.classList.contains(SESSION_CLASS)).toBe(false);
   });
 
+  it('shows a canvas the page never added, and takes it away again', async () => {
+    const session = await startSession();
+    const canvas = document.createElement('canvas');
+    session.updateRenderState({ baseLayer: new XRWebGLLayer(session, fakeContext(canvas)) });
+    native.frame();
+
+    expect(canvas.parentElement).toBe(document.body);
+    expect(canvas.classList.contains(VISIBLE_CLASS)).toBe(true);
+
+    await session.end();
+    expect(canvas.isConnected).toBe(false);
+  });
+
   it('blocks text selection and the long-press menu except in form fields', async () => {
     const session = await startSession();
     const text = document.createElement('p');

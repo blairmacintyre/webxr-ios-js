@@ -35,6 +35,8 @@ function blockUnlessEditable(event: Event): void {
 interface SavedElement {
   element: HTMLElement;
   style: string | null;
+  /** Added to the page for the session because the page never put it there. */
+  attached: boolean;
 }
 
 export class Presentation {
@@ -79,7 +81,8 @@ export class Presentation {
   }
 
   private cover(element: HTMLElement, zIndex: string): SavedElement {
-    const saved = { element, style: element.getAttribute('style') };
+    const saved = { element, style: element.getAttribute('style'), attached: !element.isConnected };
+    if (saved.attached) (this.doc.body ?? this.doc.documentElement).appendChild(element);
     const style = element.style;
     style.setProperty('position', 'fixed', 'important');
     style.setProperty('inset', '0', 'important');
@@ -94,6 +97,7 @@ export class Presentation {
   private restore(saved: SavedElement | null): void {
     if (!saved) return;
     saved.element.classList.remove(VISIBLE_CLASS);
+    if (saved.attached) saved.element.remove();
     if (saved.style === null) {
       saved.element.removeAttribute('style');
     } else {
