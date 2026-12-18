@@ -1,5 +1,5 @@
 import { install } from '../src/index';
-import type { NativeMessage } from '../src/bridge/protocol';
+import type { DepthData, LightData, NativeMessage, PlaneChanges } from '../src/bridge/protocol';
 import type { XRSystem } from '../src/core/XRSystem';
 
 export interface PostedMessage {
@@ -66,6 +66,9 @@ export class FakeNative {
       height?: number;
       hitTests?: Record<string, number[][]>;
       anchors?: { id: string; transform: number[] }[];
+      planes?: PlaneChanges;
+      light?: LightData;
+      depth?: DepthData;
     } = {},
   ): void {
     const width = options.width ?? 400;
@@ -80,6 +83,9 @@ export class FakeNative {
       ...(options.floor === undefined ? {} : { floor: options.floor }),
       ...(options.hitTests ? { hitTests: options.hitTests } : {}),
       ...(options.anchors ? { anchors: options.anchors } : {}),
+      ...(options.planes ? { planes: options.planes } : {}),
+      ...(options.light ? { light: options.light } : {}),
+      ...(options.depth ? { depth: options.depth } : {}),
     });
   }
 

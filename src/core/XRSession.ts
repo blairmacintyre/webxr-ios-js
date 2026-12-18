@@ -6,6 +6,9 @@ import { Presentation } from '../layers/presentation';
 import { XRWebGLLayer } from '../layers/XRWebGLLayer';
 import { fromArray, identity, perspective, type Mat4 } from '../math/mat4';
 import { AnchorManager, type XRAnchor } from '../modules/anchors';
+import { DepthManager, type DepthConfiguration, type XRDepthDataFormat, type XRDepthUsage } from '../modules/depth';
+import { XRLightProbe, type XRReflectionFormat } from '../modules/lighting';
+import { PlaneManager } from '../modules/planes';
 import {
   HitTestManager,
   type HitTestOptionsInit,
@@ -38,6 +41,8 @@ export interface SessionOptions {
   /** Device pixels per point for the native viewport. */
   pixelRatio: number;
   domOverlayRoot: Element | null;
+  /** The depth usage and format agreed for `depth-sensing`, if requested. */
+  depth?: DepthConfiguration | null;
   onEnd: (session: XRSession) => void;
   /** For inline sessions: whether an immersive session is running, which pauses inline frames. */
   isSuspended?: () => boolean;
@@ -58,6 +63,7 @@ export class XRSession extends EventTarget {
   readonly environmentBlendMode: 'opaque' | 'alpha-blend' | 'additive';
   readonly interactionMode: 'screen-space' | 'world-space' = 'screen-space';
   readonly isSystemKeyboardSupported = false;
+  readonly preferredReflectionFormat: XRReflectionFormat = 'srgba8';
   /** @internal */
   readonly mode: 'inline' | 'immersive-ar';
   /** @internal */
@@ -66,6 +72,10 @@ export class XRSession extends EventTarget {
   readonly hitTestManager: HitTestManager;
   /** @internal */
   readonly anchorManager: AnchorManager;
+  /** @internal */
+  readonly planeManager: PlaneManager;
+  /** @internal */
+  readonly depthManager: DepthManager;
 
   declare onend: ((event: XRSessionEvent) => void) | null;
   declare onvisibilitychange: ((event: XRSessionEvent) => void) | null;
@@ -111,6 +121,9 @@ export class XRSession extends EventTarget {
     this.overlayRoot = immersive && this.enabledFeatures.includes('dom-overlay') ? options.domOverlayRoot : null;
     this.hitTestManager = new HitTestManager(this, immersive ? options.bridge : null);
     this.anchorManager = new AnchorManager(this, immersive ? options.bridge : null);
+    this.planeManager = new PlaneManager(this);
+    const depth = immersive && this.enabledFeatures.includes('depth-sensing') ? options.depth ?? null : null;
+    this.depthManager = new DepthManager(immersive ? options.bridge : null, depth);
     if (immersive) {
       if (!options.bridge) throw new DOMException('Immersive sessions need the native bridge', 'NotSupportedError');
       const bridge = options.bridge;
@@ -140,6 +153,14 @@ export class XRSession extends EventTarget {
 
   get visibilityState(): 'visible' | 'visible-blurred' | 'hidden' {
     return this.visibility;
+  }
+
+  get depthUsage(): XRDepthUsage {
+    return this.depthConfiguration().usage;
+  }
+
+  get depthDataFormat(): XRDepthDataFormat {
+    return this.depthConfiguration().format;
   }
 
   get domOverlayState(): { type: 'screen' } | null {
@@ -182,6 +203,16 @@ export class XRSession extends EventTarget {
     return Promise.resolve(space);
   }
 
+  requestLightProbe(options: { reflectionFormat?: XRReflectionFormat } = {}): Promise<XRLightProbe> {
+    if (this.ended) return Promise.reject(new DOMException('The session has ended', 'InvalidStateError'));
+    if (!this.enabledFeatures.includes('light-estimation')) {
+      return Promise.reject(new DOMException('The light-estimation feature is not enabled', 'NotSupportedError'));
+    }
+    const format = options.reflectionFormat ?? 'srgba8';
+    if (format !== 'srgba8' && format !== 'rgba16f') return Promise.reject(new TypeError(`Unknown reflection format "${String(format)}"`));
+    return Promise.resolve(new XRLightProbe(this));
+  }
+
   requestHitTestSource(options: HitTestOptionsInit): Promise<XRHitTestSource> {
     return this.hitTestManager.request(options);
   }
@@ -221,6 +252,10 @@ export class XRSession extends EventTarget {
     this.viewportPoints = message.viewport;
     const viewer = fromArray(message.viewer);
     this.updateFloor(message.floor ?? null, viewer);
+    this.depthManager.frameDidStart();
+    const planes = this.enabledFeatures.includes('plane-detection')
+      ? this.planeManager.apply(message.planes, this.win.performance.now())
+      : new Map<string, Mat4>();
     this.runFrame(
       {
         timestamp: message.timestamp,
@@ -230,6 +265,9 @@ export class XRSession extends EventTarget {
         emulatedPosition: message.tracking !== 'normal',
         hitTests: new Map(Object.entries(message.hitTests ?? {}).map(([id, hits]) => [Number(id), hits.map(fromArray)])),
         anchors: new Map((message.anchors ?? []).map((anchor) => [anchor.id, fromArray(anchor.transform)])),
+        planes,
+        light: message.light ?? null,
+        depth: message.depth ?? null,
       },
       message.timestamp,
     );
@@ -327,6 +365,9 @@ export class XRSession extends EventTarget {
           emulatedPosition: false,
           hitTests: new Map(),
           anchors: new Map(),
+          planes: new Map(),
+          light: null,
+          depth: null,
         },
         0,
       );
@@ -360,6 +401,12 @@ export class XRSession extends EventTarget {
     this.dispatchEvent(new XRInputSourcesChangeEvent('inputsourceschange', { session: this, added, removed }));
   }
 
+  private depthConfiguration(): DepthConfiguration {
+    const configuration = this.depthManager.configuration;
+    if (!configuration) throw new DOMException('The depth-sensing feature is not enabled', 'InvalidStateError');
+    return configuration;
+  }
+
   // MARK: - Session events
 
   private setVisibility(state: 'visible' | 'hidden'): void {
@@ -382,6 +429,8 @@ export class XRSession extends EventTarget {
     this.touchInput?.stop();
     this.hitTestManager.clear();
     this.anchorManager.clear();
+    this.planeManager.clear();
+    this.depthManager.clear();
     this.presentation?.end();
     if (this.inlineFrameRequest !== null) this.win.cancelAnimationFrame(this.inlineFrameRequest);
     this.callbacks.clear();
@@ -404,8 +453,12 @@ defineEventHandlers(XRSession, [
   'squeezeend',
 ]);
 
+/** Reports a page callback's exception without stopping the frame; `setTimeout` rethrows would hide its details. */
 function reportError(error: unknown): void {
-  setTimeout(() => {
-    throw error;
-  });
+  const scope = globalThis as { reportError?: (error: unknown) => void };
+  if (typeof scope.reportError === 'function') {
+    scope.reportError(error);
+  } else {
+    console.error(error);
+  }
 }

@@ -26,6 +26,13 @@ export class XRRigidTransform {
     return this.inverseTransform;
   }
 
+  /** @internal A transform whose `matrix` is `m` exactly, even when `m` scales or mirrors, as depth mappings do. */
+  static fromRawMatrix(m: Mat4): XRRigidTransform {
+    const transform = XRRigidTransform.fromMatrix(m);
+    (transform as { matrix: Float32Array }).matrix = Float32Array.from(m);
+    return transform;
+  }
+
   /** @internal */
   static fromMatrix(m: Mat4): XRRigidTransform {
     const [x, y, z] = getTranslation(m);

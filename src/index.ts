@@ -16,6 +16,9 @@ import { XRSystem } from './core/XRSystem';
 import { XRInputSource, XRInputSourceArray } from './input/XRInputSource';
 import { XRWebGLLayer } from './layers/XRWebGLLayer';
 import { XRAnchor, XRAnchorSet } from './modules/anchors';
+import { XRCPUDepthInformation, XRDepthInformation } from './modules/depth';
+import { XRLightEstimate, XRLightProbe } from './modules/lighting';
+import { XRPlane, XRPlaneSet } from './modules/planes';
 import {
   XRHitTestResult,
   XRHitTestSource,
@@ -53,6 +56,12 @@ const globals = {
   XRTransientInputHitTestResult,
   XRAnchor,
   XRAnchorSet,
+  XRPlane,
+  XRPlaneSet,
+  XRLightProbe,
+  XRLightEstimate,
+  XRDepthInformation,
+  XRCPUDepthInformation,
 };
 
 /** Installs `navigator.xr` and the WebXR classes. Returns the system, or null when there is no native bridge. */

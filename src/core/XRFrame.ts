@@ -1,7 +1,11 @@
 import { invert, multiply, type Mat4 } from '../math/mat4';
 import { XRPose, XRView, XRViewerPose } from './views';
 import { XRReferenceSpace, XRSpace } from './spaces';
+import type { DepthData, LightData } from '../bridge/protocol';
 import type { XRAnchor, XRAnchorSet } from '../modules/anchors';
+import type { XRCPUDepthInformation } from '../modules/depth';
+import { XRLightEstimate, XRLightProbe } from '../modules/lighting';
+import type { XRPlaneSet } from '../modules/planes';
 import type {
   XRHitTestResult,
   XRHitTestSource,
@@ -27,6 +31,10 @@ export interface FrameState {
   hitTests: Map<number, Mat4[]>;
   /** Tracked anchors by ID, in `local` coordinates. */
   anchors: Map<string, Mat4>;
+  /** Detected planes by ID, in `local` coordinates. */
+  planes: Map<string, Mat4>;
+  light: LightData | null;
+  depth: DepthData | null;
 }
 
 export class XRFrame {
@@ -38,6 +46,7 @@ export class XRFrame {
   active = false;
   /** @internal */
   animationFrame = false;
+  private planeSet: XRPlaneSet | null = null;
 
   /** @internal */
   constructor(session: XRSession, state: FrameState, predictedDisplayTime: number) {
@@ -77,6 +86,28 @@ export class XRFrame {
     const origin = space.originInLocal(this.state);
     if (!origin) return Promise.reject(new DOMException('The space cannot be located', 'InvalidStateError'));
     return this.session.createAnchorInLocal(multiply(origin, pose.matrix));
+  }
+
+  /** Undefined unless the session enabled `plane-detection`. */
+  get detectedPlanes(): XRPlaneSet | undefined {
+    if (!this.session.enabledFeatures.includes('plane-detection')) return undefined;
+    this.checkActive();
+    this.planeSet ??= this.session.planeManager.detected(this.state);
+    return this.planeSet;
+  }
+
+  getLightEstimate(lightProbe: XRLightProbe): XRLightEstimate | null {
+    this.checkActive();
+    if (!(lightProbe instanceof XRLightProbe)) throw new TypeError('Expected an XRLightProbe');
+    return this.state.light ? XRLightEstimate.fromAmbient(this.state.light) : null;
+  }
+
+  getDepthInformation(_view: XRView): XRCPUDepthInformation | null {
+    if (!this.active || !this.animationFrame) throw new DOMException('The frame is not an active animation frame', 'InvalidStateError');
+    const configuration = this.session.depthManager.configuration;
+    if (!configuration) throw new DOMException('The depth-sensing feature is not enabled', 'NotSupportedError');
+    if (configuration.usage !== 'cpu-optimized') throw new DOMException('Depth is not CPU-optimized', 'InvalidStateError');
+    return this.session.depthManager.information(this.state.depth);
   }
 
   getHitTestResults(source: XRHitTestSource): XRHitTestResult[] {

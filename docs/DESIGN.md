@@ -72,7 +72,7 @@ JS → native:
 | `hitTest` | `{origin, direction, entityTypes}` (one-off, for transient input) | `{results: [{transform, planeId?}]}` |
 | `createAnchor` | `{transform}` or `{planeId, transform}` | `{anchorId}` |
 | `deleteAnchor` | `{anchorId}` | |
-| `setFeatureOptions` | per-module options, e.g. depth usage and format | |
+| `setFeatureOptions` | `{depth: bool}`: whether frames should carry depth (sent while the page reads it) | |
 
 Native → JS:
 
@@ -84,7 +84,7 @@ Native → JS:
 | `sessionEnded` | `{reason: "user" \| "navigation" \| "error"}` |
 | `resize` | `{width, height}` |
 
-Anchors and planes are sent as changes (`added`, `updated`, `removed`) so a frame stays small when nothing moves. Native keeps speaking v1 for pages that use the 2020 polyfill, chosen by which handler the page posts to.
+Planes are sent as changes (`planes: {updated: [{id, transform, polygon, orientation, label?}], removed: [id]}`, the polygon as x, z pairs in plane space) so a frame stays small when nothing moves. `light` is ARKit's ambient estimate, `{intensity, temperature}` (lumens, kelvin); the layer turns it into spherical harmonics and a light from above, since world tracking gives no direction. `depth` is `{width, height, data, normDepthBufferFromNormView}`: base64 little-endian millimetres from ARKit's smoothed LiDAR depth, with low-confidence pixels as 0, and only CPU depth is offered. Native keeps speaking v1 for pages that use the 2020 polyfill, chosen by which handler the page posts to.
 
 Permissions: `requestSession` triggers the app's prompt. Features are granted per origin; `enabledFeatures` reports what was granted, and modules not granted stay inert (for example `requestHitTestSource` rejects with `NotSupportedError`).
 

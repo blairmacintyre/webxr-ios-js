@@ -1,6 +1,7 @@
 import type { Bridge } from '../bridge/bridge';
 import type { HelloResult, RequestSessionResult } from '../bridge/protocol';
 import { PROTOCOL_VERSION } from '../bridge/protocol';
+import { chooseDepthConfiguration, type DepthStateInit } from '../modules/depth';
 import { defineEventHandlers } from './events';
 import { XRSession, type XRSessionMode } from './XRSession';
 
@@ -10,6 +11,7 @@ interface SessionInit {
   requiredFeatures?: unknown[];
   optionalFeatures?: unknown[];
   domOverlay?: { root?: Element | null } | null;
+  depthSensing?: DepthStateInit | null;
 }
 
 /** `navigator.xr`. */
@@ -65,6 +67,13 @@ export class XRSystem extends EventTarget {
         if (required.includes('dom-overlay')) throw new DOMException('dom-overlay needs domOverlay.root', 'NotSupportedError');
         removeFeature(optional, 'dom-overlay');
       }
+      const depth = chooseDepthConfiguration(init.depthSensing ?? undefined);
+      if (!depth) {
+        if (required.includes('depth-sensing')) {
+          throw new DOMException('depthSensing asks for a usage or format that is not supported', 'NotSupportedError');
+        }
+        removeFeature(optional, 'depth-sensing');
+      }
       const result = await this.bridge.request<RequestSessionResult>('requestSession', {
         mode,
         requiredFeatures: unique(['viewer', 'local', ...required]),
@@ -76,6 +85,7 @@ export class XRSystem extends EventTarget {
         bridge: this.bridge,
         pixelRatio: hello.device.screen?.scale ?? (this.win.devicePixelRatio || 1),
         domOverlayRoot: root,
+        depth,
         onEnd: (ended) => {
           if (this.immersiveSession === ended) this.immersiveSession = null;
         },

@@ -31,6 +31,43 @@ export interface FrameMessage {
   hitTests?: Record<string, Matrix[]>;
   /** Every page-created anchor ARKit is tracking this frame. */
   anchors?: { id: string; transform: Matrix }[];
+  planes?: PlaneChanges;
+  light?: LightData;
+  depth?: DepthData;
+}
+
+export type PlaneOrientation = 'horizontal' | 'vertical';
+
+/** A detected plane: `polygon` is its outline as x, z pairs in its own space, where y is the plane's normal. */
+export interface PlaneData {
+  id: string;
+  transform: Matrix;
+  polygon: number[];
+  orientation: PlaneOrientation;
+  label?: string;
+}
+
+/** Planes that appeared or changed since the previous frame, and those that went away. */
+export interface PlaneChanges {
+  updated?: PlaneData[];
+  removed?: string[];
+}
+
+/** ARKit's ambient light estimate: intensity in lumens (1000 is neutral) and colour temperature in kelvin. */
+export interface LightData {
+  intensity: number;
+  temperature: number;
+}
+
+/**
+ * A depth map: `data` is base64 of little-endian unsigned 16-bit millimetres, row by row from the top left.
+ * `normDepthBufferFromNormView` maps normalized view coordinates to normalized depth map coordinates.
+ */
+export interface DepthData {
+  width: number;
+  height: number;
+  data: string;
+  normDepthBufferFromNormView: Matrix;
 }
 
 export type HitTestEntityType = 'point' | 'plane' | 'mesh';
@@ -85,4 +122,5 @@ export type PageMessageType =
   | 'updateHitTestSource'
   | 'cancelHitTestSource'
   | 'createAnchor'
-  | 'deleteAnchor';
+  | 'deleteAnchor'
+  | 'setFeatureOptions';
