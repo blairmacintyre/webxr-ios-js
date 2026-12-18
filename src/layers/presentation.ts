@@ -1,14 +1,25 @@
 /**
  * Shows an immersive session's canvas, and its DOM overlay if any, full screen over the camera view: the rest of the
- * page is hidden and its background made transparent while the session runs.
+ * page is hidden, its background made transparent and its browser gestures turned off while the session runs.
  */
 export const SESSION_CLASS = 'webxr-ios-session';
 export const VISIBLE_CLASS = 'webxr-ios-visible';
 const LAYER_Z = '2147483646';
 const OVERLAY_Z = '2147483647';
 
+// Pinch and double-tap zoom, text selection and long-press callouts are off for the session; the overlay can
+// still pan its own scrolling content.
 const STYLE = `
-html.${SESSION_CLASS}, html.${SESSION_CLASS} body { background: transparent !important; }
+html.${SESSION_CLASS}, html.${SESSION_CLASS} body {
+  background: transparent !important;
+  touch-action: pan-x pan-y !important;
+  overscroll-behavior: none !important;
+}
+html.${SESSION_CLASS} body, html.${SESSION_CLASS} canvas.${VISIBLE_CLASS} {
+  -webkit-user-select: none !important;
+  user-select: none !important;
+  -webkit-touch-callout: none !important;
+}
 html.${SESSION_CLASS} body *:not(.${VISIBLE_CLASS}, .${VISIBLE_CLASS} *) { visibility: hidden !important; }
 html.${SESSION_CLASS} .${VISIBLE_CLASS} { visibility: visible !important; }
 `;
